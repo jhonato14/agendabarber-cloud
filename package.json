@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.21.2"},"description":"AgendaBarber na nuvem — agendamento e gestão multi-tenant para barbearias. Assinatura R$ 27/mês por barbearia.","engines":{"node":">=22.5"},"license":"MIT","main":"server.js","name":"agendabarber-cloud","scripts":{"start":"node server.js"},"version":"1.0.0"}

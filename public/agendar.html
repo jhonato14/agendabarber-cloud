@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agendar horário — AgendaBarber</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="authwrap" style="align-items:flex-start">
+  <div class="authcard" style="max-width:560px">
+    <div id="shop-head" style="text-align:center"></div>
+    <div class="err" id="bk-err"></div>
+    <div id="bk-form">
+      <label>Serviço</label>
+      <div id="svc-list" class="grid"></div>
+      <label>Barbeiro</label>
+      <div id="barber-list" class="row"></div>
+      <label>Dia</label>
+      <div id="day-list" class="row" style="overflow-x:auto"></div>
+      <label>Horário</label>
+      <div id="slot-list" class="slotgrid"></div>
+      <label>Seu nome</label>
+      <input id="bk-name" placeholder="Seu nome" autocomplete="name">
+      <label>Seu celular (com DDD)</label>
+      <input id="bk-phone" placeholder="(11) 99999-9999" inputmode="tel" autocomplete="tel">
+      <button class="btn gold" style="width:100%;margin-top:18px" onclick="book()">Confirmar agendamento</button>
+      <p class="muted" style="text-align:center;margin-top:10px">Você só vê esta página de agendamento. Nenhum dado interno da barbearia aparece aqui.</p>
+    </div>
+    <div id="bk-done" class="hidden" style="text-align:center">
+      <h2 style="color:var(--green)">Agendamento confirmado!</h2>
+      <p id="bk-summary" style="margin:12px 0"></p>
+      <a id="bk-wa" class="btn" style="display:inline-block;text-decoration:none" target="_blank">Enviar pedido no WhatsApp</a>
+      <p class="muted" style="margin-top:12px">Mostre esta confirmação quando chegar na barbearia.</p>
+      <button class="btn ghost" style="margin-top:8px" onclick="location.reload()">Fazer outro agendamento</button>
+    </div>
+  </div>
+</div>
+<script src="/booking.js"></script>
+</body>
+</html>

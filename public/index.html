@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AgendaBarber — Gestão para Barbearia</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- Tela de acesso -->
+<div id="auth" class="authwrap">
+  <div class="authcard">
+    <h1>Agenda<span>Barber</span></h1>
+    <p class="muted" style="text-align:center">Agendamento e gestão da sua barbearia na nuvem.</p>
+    <div class="tabs">
+      <button id="tab-login" class="active" onclick="showTab('login')">Entrar</button>
+      <button id="tab-signup" onclick="showTab('signup')">Criar conta</button>
+    </div>
+    <div class="err" id="auth-err"></div>
+    <div class="okmsg" id="auth-ok"></div>
+    <form id="form-login" onsubmit="doLogin(event)">
+      <label>E-mail ou celular</label>
+      <input id="login-id" required placeholder="voce@email.com ou (11) 99999-9999" autocomplete="username">
+      <label>Senha</label>
+      <input id="login-pass" type="password" required placeholder="Sua senha" autocomplete="current-password">
+      <button class="btn" style="width:100%;margin-top:16px">Entrar no painel</button>
+    </form>
+    <form id="form-signup" class="hidden" onsubmit="doSignup(event)">
+      <label>Nome da barbearia</label>
+      <input id="su-name" required placeholder="Ex.: Barbearia do Zé" maxlength="80">
+      <label>E-mail ou celular (será seu login)</label>
+      <input id="su-login" required placeholder="voce@email.com ou (11) 99999-9999" autocomplete="username">
+      <label>WhatsApp da barbearia (com DDD)</label>
+      <input id="su-whats" placeholder="(11) 99999-9999">
+      <label>Senha (mín. 6 caracteres)</label>
+      <input id="su-pass" type="password" required minlength="6" placeholder="Crie uma senha" autocomplete="new-password">
+      <label>Confirmar senha</label>
+      <input id="su-pass2" type="password" required minlength="6" placeholder="Repita a senha" autocomplete="new-password">
+      <button class="btn gold" style="width:100%;margin-top:16px">Criar minha conta — R$ 27/mês</button>
+      <p class="muted" style="margin-top:10px;text-align:center">Conta nova começa limpa, só com os serviços padrão. O pagamento da assinatura é configurado depois.</p>
+    </form>
+  </div>
+</div>
+
+<!-- Painel -->
+<div id="layout">
+  <aside>
+    <div class="brand">Agenda<span>Barber</span></div>
+    <div class="who" id="who"></div>
+    <nav>
+      <button data-sec="home" class="active" onclick="go('home')">Início</button>
+      <button data-sec="agenda" onclick="go('agenda')">Agenda</button>
+      <button data-sec="clientes" onclick="go('clientes')">Clientes</button>
+      <button data-sec="servicos" onclick="go('servicos')">Serviços</button>
+      <button data-sec="equipe" onclick="go('equipe')">Equipe</button>
+      <button data-sec="caixa" onclick="go('caixa')">Caixa</button>
+      <button data-sec="relatorios" onclick="go('relatorios')">Relatórios</button>
+      <button data-sec="ajustes" onclick="go('ajustes')">Ajustes</button>
+    </nav>
+    <button class="btn ghost logout" onclick="doLogout()">Sair</button>
+  </aside>
+  <main>
+    <div class="topbar">
+      <h1 id="page-title">Início</h1>
+      <div id="brand-box"></div>
+    </div>
+
+    <section id="sec-home">
+      <div class="grid c4" id="stats"></div>
+      <div class="card">
+        <h2>Agendamentos de hoje</h2>
+        <div id="today-list"></div>
+      </div>
+      <div class="linkblock" id="link-home"></div>
+    </section>
+
+    <section id="sec-agenda" class="hidden">
+      <div class="linkblock" id="link-agenda" style="margin-bottom:16px"></div>
+      <div class="card">
+        <h2>Novo agendamento</h2>
+        <form onsubmit="createAppointment(event)" class="grid c2">
+          <div><label>Cliente</label><select id="ap-client" required></select></div>
+          <div><label>Serviço</label><select id="ap-service" required></select></div>
+          <div><label>Barbeiro</label><select id="ap-barber"></select></div>
+          <div><label>Data</label><input id="ap-date" type="date" required></div>
+          <div><label>Hora</label><input id="ap-time" type="time" required></div>
+          <div><label>Observação</label><input id="ap-notes" placeholder="Opcional"></div>
+          <div style="grid-column:1/-1"><button class="btn">Agendar</button></div>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Próximos agendamentos</h2>
+        <div id="agenda-list"></div>
+      </div>
+    </section>
+
+    <section id="sec-clientes" class="hidden">
+      <div class="card">
+        <h2>Novo cliente</h2>
+        <form onsubmit="createClient(event)" class="grid c2">
+          <div><label>Nome</label><input id="cl-name" required></div>
+          <div><label>Celular (com DDD)</label><input id="cl-phone" required></div>
+          <div style="grid-column:1/-1"><button class="btn">Salvar cliente</button></div>
+        </form>
+      </div>
+      <div class="card"><h2>Clientes</h2><div id="clients-list"></div></div>
+    </section>
+
+    <section id="sec-servicos" class="hidden">
+      <div class="card">
+        <h2>Novo serviço</h2>
+        <form onsubmit="createService(event)" class="grid c3">
+          <div><label>Nome</label><input id="sv-name" required></div>
+          <div><label>Preço (R$)</label><input id="sv-price" type="number" step="0.01" min="0" required></div>
+          <div><label>Duração (min)</label><input id="sv-dur" type="number" min="5" step="5" value="30" required></div>
+          <div style="grid-column:1/-1"><button class="btn">Salvar serviço</button></div>
+        </form>
+      </div>
+      <div class="card"><h2>Serviços</h2><div id="services-list"></div></div>
+    </section>
+
+    <section id="sec-equipe" class="hidden">
+      <div class="card">
+        <h2>Novo barbeiro</h2>
+        <form onsubmit="createBarber(event)" class="grid c2">
+          <div><label>Nome</label><input id="bb-name" required></div>
+          <div><label>Comissão (%)</label><input id="bb-comm" type="number" min="0" max="100" step="1" value="40" required></div>
+          <div style="grid-column:1/-1"><button class="btn">Salvar barbeiro</button></div>
+        </form>
+      </div>
+      <div class="card"><h2>Equipe</h2><div id="team-list"></div></div>
+    </section>
+
+    <section id="sec-caixa" class="hidden">
+      <div class="card">
+        <h2>Novo lançamento</h2>
+        <form onsubmit="createTx(event)" class="grid c2">
+          <div><label>Tipo</label><select id="tx-type"><option value="income">Entrada</option><option value="expense">Saída</option></select></div>
+          <div><label>Data</label><input id="tx-date" type="date" required></div>
+          <div><label>Descrição</label><input id="tx-desc" required></div>
+          <div><label>Valor (R$)</label><input id="tx-amount" type="number" step="0.01" min="0" required></div>
+          <div style="grid-column:1/-1"><button class="btn">Salvar lançamento</button></div>
+        </form>
+      </div>
+      <div class="card"><h2>Caixa do mês</h2><div id="cash-summary"></div><div id="tx-list" style="margin-top:12px"></div></div>
+    </section>
+
+    <section id="sec-relatorios" class="hidden">
+      <div class="card"><h2>Relatório</h2><div id="report"></div></div>
+    </section>
+
+    <section id="sec-ajustes" class="hidden">
+      <div class="linkblock" id="link-settings" style="margin-bottom:16px"></div>
+      <div class="card">
+        <h2>Dados da barbearia</h2>
+        <form onsubmit="saveSettings(event)">
+          <label>Nome da barbearia</label>
+          <input id="st-name" required>
+          <label>WhatsApp da barbearia (com DDD)</label>
+          <input id="st-whats" placeholder="(11) 99999-9999">
+          <label>Logomarca</label>
+          <input id="st-logo" type="file" accept="image/*" onchange="previewLogo(event)">
+          <div id="logo-preview" style="margin-top:10px"></div>
+          <button class="btn" style="margin-top:14px">Salvar dados</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Sua conta de acesso</h2>
+        <p class="muted" id="account-info"></p>
+        <form onsubmit="changePassword(event)" style="margin-top:10px">
+          <label>Senha atual</label><input id="pw-cur" type="password" required>
+          <label>Nova senha (mín. 6 caracteres)</label><input id="pw-new" type="password" required minlength="6">
+          <button class="btn ghost" style="margin-top:12px">Alterar senha</button>
+        </form>
+        <button class="btn danger" style="margin-top:14px" onclick="doLogout()">Sair da conta</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="modal"><div class="box" id="modal-box"></div></div>
+<script src="/app.js"></script>
+</body>
+</html>

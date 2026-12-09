@@ -1,0 +1,309 @@
+// AgendaBarber — painel da barbearia (admin).
+let DATA = null;       // dados da conta logada
+let SECTION = 'home';
+let logoData = null;
+
+const $ = (id) => document.getElementById(id);
+const BRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const todayStr = () => { const d = new Date(); return d.toISOString().slice(0, 10); };
+const fmtDate = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Erro na operação.');
+  return j;
+}
+function errBox(msg) { const e = $('auth-err'); e.textContent = msg; e.style.display = 'block'; $('auth-ok').style.display = 'none'; }
+function okBox(msg) { const e = $('auth-ok'); e.textContent = msg; e.style.display = 'block'; $('auth-err').style.display = 'none'; }
+
+// ---------- Acesso ----------
+function showTab(tab) {
+  $('tab-login').classList.toggle('active', tab === 'login');
+  $('tab-signup').classList.toggle('active', tab === 'signup');
+  $('form-login').classList.toggle('hidden', tab !== 'login');
+  $('form-signup').classList.toggle('hidden', tab !== 'signup');
+  $('auth-err').style.display = 'none'; $('auth-ok').style.display = 'none';
+}
+async function doLogin(e) {
+  e.preventDefault();
+  try {
+    await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ login: $('login-id').value, password: $('login-pass').value }) });
+    await enter();
+  } catch (err) { errBox(err.message); }
+}
+async function doSignup(e) {
+  e.preventDefault();
+  if ($('su-pass').value !== $('su-pass2').value) return errBox('As senhas não conferem.');
+  try {
+    const j = await api('/api/auth/signup', { method: 'POST', body: JSON.stringify({
+      name: $('su-name').value, login: $('su-login').value,
+      password: $('su-pass').value, whatsapp: $('su-whats').value,
+    }) });
+    okBox('Conta criada! Entrando no painel…');
+    await enter();
+  } catch (err) { errBox(err.message); }
+}
+async function doLogout() {
+  try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+  location.reload();
+}
+async function enter() {
+  const j = await api('/api/auth/me');
+  $('auth').style.display = 'none';
+  $('layout').classList.add('on');
+  $('who').textContent = `${j.account.name}\n${j.account.login}`;
+  await loadData();
+}
+async function loadData() {
+  DATA = await api('/api/data');
+  renderAll();
+}
+
+// ---------- Navegação ----------
+function go(sec) {
+  SECTION = sec;
+  document.querySelectorAll('aside nav button').forEach((b) => b.classList.toggle('active', b.dataset.sec === sec));
+  document.querySelectorAll('main section').forEach((s) => s.classList.toggle('hidden', s.id !== `sec-${sec}`));
+  $('page-title').textContent = { home: 'Início', agenda: 'Agenda', clientes: 'Clientes', servicos: 'Serviços', equipe: 'Equipe', caixa: 'Caixa', relatorios: 'Relatórios', ajustes: 'Ajustes' }[sec];
+  renderAll();
+}
+
+// ---------- Link de agendamento ----------
+function bookingUrl() { return `${location.origin}/agendar/${DATA.account.slug}`; }
+function linkBlockHTML() {
+  return `<h3>Link de agendamento</h3>
+    <p class="muted">Compartilhe com seus clientes e nas redes sociais. O cliente abre <b>somente</b> a página de agendamento da sua barbearia — e o agendamento dele aparece aqui, no seu painel.</p>
+    <code>${esc(bookingUrl())}</code>
+    <div class="row">
+      <button class="btn gold" onclick="copyLink()">Copiar link</button>
+      <button class="btn" onclick="shareLink()">Compartilhar</button>
+      <button class="btn ghost" onclick="window.open(bookingUrl(), '_blank')">Abrir página do cliente</button>
+    </div>`;
+}
+async function copyLink() {
+  const url = bookingUrl();
+  try { await navigator.clipboard.writeText(url); alert('Link copiado!'); }
+  catch (e) { prompt('Copie o link:', url); }
+}
+async function shareLink() {
+  const url = bookingUrl();
+  const text = `Agende seu horário na ${DATA.account.name}: ${url}`;
+  if (navigator.share) { try { await navigator.share({ title: DATA.account.name, text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const wa = `https://wa.me/?text=${encodeURIComponent(text)}`;
+  openShareSheet(url, text, wa);
+}
+function openShareSheet(url, text, wa) {
+  $('modal-box').innerHTML = `<h2>Compartilhar link</h2>
+    <div class="grid" style="margin-top:12px">
+      <a class="btn" style="text-align:center;text-decoration:none" target="_blank" href="${wa}">WhatsApp</a>
+      <a class="btn ghost" style="text-align:center;text-decoration:none" target="_blank" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}">Facebook</a>
+      <a class="btn ghost" style="text-align:center;text-decoration:none" target="_blank" href="https://www.instagram.com/">Instagram (cole o link na bio ou no story)</a>
+      <button class="btn ghost" onclick="copyLink();closeModal()">Copiar link</button>
+      <button class="btn danger" onclick="closeModal()">Fechar</button>
+    </div>`;
+  $('modal').classList.add('on');
+}
+function closeModal() { $('modal').classList.remove('on'); }
+$('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+
+// ---------- WhatsApp ----------
+function waNumber(phone) { const d = String(phone || '').replace(/\D/g, ''); return d.length >= 10 ? `55${d}` : d; }
+function waConfirm(a) {
+  const msg = `Olá, ${a.client_name}! Confirmando seu horário na ${DATA.account.name}: ${a.service_name} no dia ${fmtDate(a.date)} às ${a.time}${a.barber_name ? ` com ${a.barber_name}` : ''}. Pode confirmar?`;
+  window.open(`https://wa.me/${waNumber(a.client_phone)}?text=${encodeURIComponent(msg)}`, '_blank');
+}
+function waRemind(a) {
+  const msg = `Olá, ${a.client_name}! Lembrete do seu horário na ${DATA.account.name}: ${a.service_name} hoje (${fmtDate(a.date)}) às ${a.time}${a.barber_name ? ` com ${a.barber_name}` : ''}. Te esperamos!`;
+  window.open(`https://wa.me/${waNumber(a.client_phone)}?text=${encodeURIComponent(msg)}`, '_blank');
+}
+
+// ---------- Render ----------
+function statusBadge(s) { return `<span class="badge b-${s}">${s}</span>`; }
+function apptActions(a) {
+  return `<div class="row">
+    ${a.status === 'agendado' ? `<button class="btn sm" onclick="setStatus(${a.id},'confirmado')">Confirmar</button>` : ''}
+    ${a.status === 'confirmado' ? `<button class="btn sm gold" onclick="setStatus(${a.id},'concluído')">Concluir</button>` : ''}
+    ${['agendado', 'confirmado'].includes(a.status) ? `<button class="btn sm ghost" onclick="setStatus(${a.id},'faltou')">Faltou</button>
+    <button class="btn sm danger" onclick="setStatus(${a.id},'cancelado')">Cancelar</button>` : ''}
+    <button class="btn sm ghost" onclick='waConfirm(${JSON.stringify(a).replace(/'/g, '&#39;')})'>Confirmar no WhatsApp</button>
+    <button class="btn sm ghost" onclick='waRemind(${JSON.stringify(a).replace(/'/g, '&#39;')})'>Lembrete no WhatsApp</button>
+  </div>`;
+}
+function apptTable(list) {
+  if (!list.length) return '<p class="muted">Nenhum agendamento.</p>';
+  return `<table><thead><tr><th>Data</th><th>Hora</th><th>Cliente</th><th>Serviço</th><th>Barbeiro</th><th>Status</th><th>Ações</th></tr></thead><tbody>${
+    list.map((a) => `<tr><td>${fmtDate(a.date)}</td><td>${a.time}</td><td>${esc(a.client_name)}<br><span class="muted">${esc(a.client_phone)}</span></td><td>${esc(a.service_name)}<br><span class="muted">${BRL(a.service_price)}</span></td><td>${esc(a.barber_name || '—')}</td><td>${statusBadge(a.status)}</td><td>${apptActions(a)}</td></tr>`).join('')
+  }</tbody></table>`;
+}
+function renderAll() {
+  if (!DATA) return;
+  const a = DATA.account;
+  $('brand-box').innerHTML = a.logo ? `<img class="logoimg" src="${a.logo}" alt="Logomarca">` : `<b>${esc(a.name)}</b>`;
+  $('link-home').innerHTML = linkBlockHTML();
+  $('link-agenda').innerHTML = linkBlockHTML();
+  $('link-settings').innerHTML = linkBlockHTML();
+
+  // Início
+  const today = todayStr();
+  const todays = DATA.appointments.filter((x) => x.date === today && !['cancelado', 'faltou'].includes(x.status));
+  const done = DATA.appointments.filter((x) => x.status === 'concluído');
+  const monthRev = DATA.transactions.filter((t) => t.type === 'income' && t.date.startsWith(today.slice(0, 7))).reduce((s, t) => s + t.amount, 0);
+  $('stats').innerHTML = `
+    <div class="card stat"><b>${todays.length}</b><span>Agendamentos hoje</span></div>
+    <div class="card stat"><b>${DATA.appointments.filter((x) => x.status === 'agendado' || x.status === 'confirmado').length}</b><span>Aguardando atendimento</span></div>
+    <div class="card stat"><b>${BRL(monthRev)}</b><span>Entradas no mês</span></div>
+    <div class="card stat"><b>${DATA.clients.length}</b><span>Clientes</span></div>`;
+  $('today-list').innerHTML = apptTable(todays.sort((x, y) => x.time.localeCompare(y.time)));
+
+  // Agenda
+  $('ap-client').innerHTML = DATA.clients.map((c) => `<option value="${c.id}">${esc(c.name)} — ${esc(c.phone)}</option>`).join('');
+  $('ap-service').innerHTML = DATA.services.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)} — ${BRL(s.price)}</option>`).join('');
+  $('ap-barber').innerHTML = `<option value="">Sem preferência</option>` + DATA.barbers.filter((b) => b.active).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
+  if (!$('ap-date').value) $('ap-date').value = today;
+  const upcoming = DATA.appointments.filter((x) => x.date >= today).sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time)).slice(0, 50);
+  $('agenda-list').innerHTML = apptTable(upcoming);
+
+  // Clientes
+  $('clients-list').innerHTML = DATA.clients.length ? `<table><thead><tr><th>Nome</th><th>Celular</th><th></th></tr></thead><tbody>${
+    DATA.clients.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td><button class="btn sm danger" onclick="delItem('clients',${c.id})">Excluir</button></td></tr>`).join('')
+  }</tbody></table>` : '<p class="muted">Nenhum cliente ainda. Clientes que agendam pelo link aparecem aqui automaticamente.</p>';
+
+  // Serviços
+  $('services-list').innerHTML = `<table><thead><tr><th>Serviço</th><th>Preço</th><th>Duração</th><th>Ativo</th><th></th></tr></thead><tbody>${
+    DATA.services.map((s) => `<tr><td>${esc(s.name)}</td><td>${BRL(s.price)}</td><td>${s.duration_min} min</td><td>${s.active ? 'Sim' : 'Não'}</td><td><button class="btn sm danger" onclick="delItem('services',${s.id})">Excluir</button></td></tr>`).join('')
+  }</tbody></table>`;
+
+  // Equipe
+  $('team-list').innerHTML = DATA.barbers.length ? `<table><thead><tr><th>Barbeiro</th><th>Comissão</th><th>Ativo</th><th></th></tr></thead><tbody>${
+    DATA.barbers.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.commission}%</td><td>${b.active ? 'Sim' : 'Não'}</td><td><button class="btn sm danger" onclick="delItem('barbers',${b.id})">Excluir</button></td></tr>`).join('')
+  }</tbody></table>` : '<p class="muted">Nenhum barbeiro cadastrado.</p>';
+
+  // Caixa
+  const month = today.slice(0, 7);
+  const inc = DATA.transactions.filter((t) => t.type === 'income' && t.date.startsWith(month)).reduce((s, t) => s + t.amount, 0);
+  const exp = DATA.transactions.filter((t) => t.type === 'expense' && t.date.startsWith(month)).reduce((s, t) => s + t.amount, 0);
+  const comm = DATA.appointments.filter((x) => x.status === 'concluído' && x.date.startsWith(month) && x.barber_id)
+    .reduce((s, x) => { const b = DATA.barbers.find((bb) => bb.id === x.barber_id); return s + (x.service_price * (b ? b.commission : 0) / 100); }, 0);
+  $('cash-summary').innerHTML = `<div class="grid c3">
+    <div class="stat"><b>${BRL(inc)}</b><span>Entradas no mês</span></div>
+    <div class="stat"><b>${BRL(exp)}</b><span>Saídas no mês</span></div>
+    <div class="stat"><b>${BRL(inc - exp)}</b><span>Saldo no mês</span></div>
+    <div class="stat"><b>${BRL(comm)}</b><span>Comissões a pagar (serviços concluídos)</span></div></div>`;
+  $('tx-list').innerHTML = DATA.transactions.length ? `<table><thead><tr><th>Data</th><th>Descrição</th><th>Tipo</th><th>Valor</th><th></th></tr></thead><tbody>${
+    DATA.transactions.map((t) => `<tr><td>${fmtDate(t.date)}</td><td>${esc(t.description)}</td><td>${t.type === 'income' ? 'Entrada' : 'Saída'}</td><td>${BRL(t.amount)}</td><td><button class="btn sm danger" onclick="delItem('transactions',${t.id})">Excluir</button></td></tr>`).join('')
+  }</tbody></table>` : '<p class="muted">Nenhum lançamento.</p>';
+
+  // Relatórios
+  const rev = done.reduce((s, x) => s + x.service_price, 0);
+  const perBarber = DATA.barbers.map((b) => {
+    const list = done.filter((x) => x.barber_id === b.id);
+    return `<tr><td>${esc(b.name)}</td><td>${list.length}</td><td>${BRL(list.reduce((s, x) => s + x.service_price, 0))}</td><td>${BRL(list.reduce((s, x) => s + x.service_price * b.commission / 100, 0))}</td></tr>`;
+  }).join('');
+  const topSvc = {};
+  done.forEach((x) => { topSvc[x.service_name] = (topSvc[x.service_name] || 0) + 1; });
+  $('report').innerHTML = `
+    <div class="grid c3">
+      <div class="stat"><b>${done.length}</b><span>Atendimentos concluídos</span></div>
+      <div class="stat"><b>${BRL(rev)}</b><span>Faturamento (concluídos)</span></div>
+      <div class="stat"><b>${done.length ? BRL(rev / done.length) : BRL(0)}</b><span>Ticket médio</span></div>
+    </div>
+    <h3 style="margin:16px 0 8px">Por barbeiro</h3>
+    <table><thead><tr><th>Barbeiro</th><th>Atendimentos</th><th>Faturamento</th><th>Comissão</th></tr></thead><tbody>${perBarber || '<tr><td colspan="4" class="muted">Sem dados.</td></tr>'}</tbody></table>
+    <h3 style="margin:16px 0 8px">Serviços mais feitos</h3>
+    <table><thead><tr><th>Serviço</th><th>Quantidade</th></tr></thead><tbody>${Object.entries(topSvc).sort((a, b) => b[1] - a[1]).map(([n, q]) => `<tr><td>${esc(n)}</td><td>${q}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Sem dados.</td></tr>'}</tbody></table>`;
+
+  // Ajustes
+  $('st-name').value = a.name;
+  $('st-whats').value = a.whatsapp || '';
+  $('account-info').textContent = `Logado como ${a.login} — link da sua barbearia: ${bookingUrl()}`;
+  $('logo-preview').innerHTML = a.logo ? `<img class="logoimg" src="${a.logo}" alt="Logomarca atual">` : '';
+  logoData = null;
+}
+
+// ---------- Ações ----------
+async function setStatus(id, status) {
+  await api(`/api/appointments/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
+  await loadData();
+}
+async function delItem(kind, id) {
+  if (!confirm('Excluir este item?')) return;
+  await api(`/api/${kind}/${id}`, { method: 'DELETE' });
+  await loadData();
+}
+async function createAppointment(e) {
+  e.preventDefault();
+  try {
+    await api('/api/appointments', { method: 'POST', body: JSON.stringify({
+      client_id: Number($('ap-client').value), service_id: Number($('ap-service').value),
+      barber_id: $('ap-barber').value ? Number($('ap-barber').value) : null,
+      date: $('ap-date').value, time: $('ap-time').value, notes: $('ap-notes').value,
+    }) });
+    $('ap-notes').value = '';
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+async function createClient(e) {
+  e.preventDefault();
+  try {
+    await api('/api/clients', { method: 'POST', body: JSON.stringify({ name: $('cl-name').value, phone: $('cl-phone').value.replace(/\D/g, '') }) });
+    $('cl-name').value = ''; $('cl-phone').value = '';
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+async function createService(e) {
+  e.preventDefault();
+  try {
+    await api('/api/services', { method: 'POST', body: JSON.stringify({ name: $('sv-name').value, price: Number($('sv-price').value), duration_min: Number($('sv-dur').value), active: 1 }) });
+    $('sv-name').value = ''; $('sv-price').value = ''; $('sv-dur').value = 30;
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+async function createBarber(e) {
+  e.preventDefault();
+  try {
+    await api('/api/barbers', { method: 'POST', body: JSON.stringify({ name: $('bb-name').value, commission: Number($('bb-comm').value), active: 1 }) });
+    $('bb-name').value = ''; $('bb-comm').value = 40;
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+async function createTx(e) {
+  e.preventDefault();
+  try {
+    await api('/api/transactions', { method: 'POST', body: JSON.stringify({ type: $('tx-type').value, date: $('tx-date').value, description: $('tx-desc').value, amount: Number($('tx-amount').value), category: '' }) });
+    $('tx-desc').value = ''; $('tx-amount').value = '';
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+function previewLogo(e) {
+  const f = e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { logoData = r.result; $('logo-preview').innerHTML = `<img class="logoimg" src="${logoData}" alt="Prévia">`; };
+  r.readAsDataURL(f);
+}
+async function saveSettings(e) {
+  e.preventDefault();
+  try {
+    const body = { name: $('st-name').value, whatsapp: $('st-whats').value.replace(/\D/g, '') };
+    if (logoData) body.logo = logoData;
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify(body) });
+    alert('Dados salvos!');
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+async function changePassword(e) {
+  e.preventDefault();
+  try {
+    await api('/api/auth/password', { method: 'PUT', body: JSON.stringify({ current: $('pw-cur').value, next: $('pw-new').value }) });
+    alert('Senha alterada!');
+    $('pw-cur').value = ''; $('pw-new').value = '';
+  } catch (err) { alert(err.message); }
+}
+
+// ---------- Início ----------
+(async () => {
+  try { await enter(); } catch (e) { /* sem sessão: fica na tela de acesso */ }
+  const d = $('tx-date'); if (d) d.value = todayStr();
+})();
