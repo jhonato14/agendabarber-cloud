@@ -278,9 +278,49 @@ async function createTx(e) {
 }
 function previewLogo(e) {
   const f = e.target.files[0];
+  const status = $('logo-status');
+  const setStatus = (msg, color) => { if (status) { status.textContent = msg; status.style.color = color || ''; } };
   if (!f) return;
+  if (!f.type || !f.type.startsWith('image/')) { setStatus('Escolha um arquivo de imagem.', 'red'); e.target.value = ''; return; }
+  setStatus('Carregando logomarca…');
   const r = new FileReader();
-  r.onload = () => { logoData = r.result; $('logo-preview').innerHTML = `<img class="logoimg" src="${logoData}" alt="Prévia">`; };
+  r.onerror = () => setStatus('Não consegui ler essa imagem. Tente outra.', 'red');
+  r.onload = () => {
+    const img = new Image();
+    img.onerror = () => setStatus('Não consegui abrir essa imagem. Tente outra.', 'red');
+    img.onload = async () => {
+      try {
+        // Foto de celular é grande demais para enviar como está (2–5 MB):
+        // reduz para no máximo 512px e comprime, para o envio sempre caber.
+        const MAX = 512;
+        const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        const isPng = f.type === 'image/png'; // PNG mantém a transparência
+        const dataUrl = cv.toDataURL(isPng ? 'image/png' : 'image/jpeg', 0.85);
+        logoData = dataUrl;
+        $('logo-preview').innerHTML = `<img class="logoimg" src="${dataUrl}" alt="Prévia">`;
+        // Envia na hora: não espera o botão "Salvar dados".
+        setStatus('Enviando logomarca…');
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ logo: dataUrl }) });
+        logoData = null;
+        if (DATA) {
+          DATA.account.logo = dataUrl;
+          $('brand-box').innerHTML = `<img class="logoimg" src="${dataUrl}" alt="Logomarca">`;
+          $('logo-preview').innerHTML = `<img class="logoimg" src="${dataUrl}" alt="Logomarca atual">`;
+        }
+        setStatus('Logomarca salva! Ela já aparece no app e na página de agendamento.', 'green');
+      } catch (err) {
+        setStatus('Não consegui salvar a logomarca: ' + err.message, 'red');
+      } finally {
+        e.target.value = ''; // permite escolher o mesmo arquivo de novo
+      }
+    };
+    img.src = r.result;
+  };
   r.readAsDataURL(f);
 }
 async function saveSettings(e) {

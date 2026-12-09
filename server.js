@@ -10,7 +10,7 @@ const { db, seedAccount } = require('./db');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '10mb' })); // folga para envio de logomarca (o cliente já reduz a imagem antes de enviar)
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Senhas (scrypt, nativo do Node — sem dependência externa) ----------
