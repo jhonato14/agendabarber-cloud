@@ -64,7 +64,7 @@ async function loadData() {
 // ---------- Navegação ----------
 function go(sec) {
   SECTION = sec;
-  document.querySelectorAll('aside nav button').forEach((b) => b.classList.toggle('active', b.dataset.sec === sec));
+  document.querySelectorAll('aside nav button, .tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.sec === sec));
   document.querySelectorAll('main section').forEach((s) => s.classList.toggle('hidden', s.id !== `sec-${sec}`));
   $('page-title').textContent = { home: 'Início', agenda: 'Agenda', clientes: 'Clientes', servicos: 'Serviços', equipe: 'Equipe', caixa: 'Caixa', relatorios: 'Relatórios', ajustes: 'Ajustes' }[sec];
   renderAll();

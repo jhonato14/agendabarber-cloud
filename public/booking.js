@@ -35,7 +35,7 @@ async function loadShop() {
   SHOP = await r.json();
   $('shop-head').innerHTML = `
     ${SHOP.logo ? `<img class="logoimg" src="${SHOP.logo}" alt="Logomarca">` : ''}
-    <h1 style="color:var(--green)">${esc(SHOP.name)}</h1>
+    <h1>${esc(SHOP.name)}</h1>
     <p class="muted">Escolha o serviço, o dia e o horário.</p>`;
   $('svc-list').innerHTML = SHOP.services.map((s) => `
     <button type="button" class="pill" data-svc="${s.id}" onclick="pickService(${s.id})">${esc(s.name)} — ${BRL(s.price)}</button>`).join('')

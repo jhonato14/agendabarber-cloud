@@ -1,64 +1,152 @@
-:root{--green:#14532d;--green2:#166534;--gold:#d4a017;--bg:#f4f6f3;--card:#fff;--text:#1c2b1f;--muted:#6b7a6e;--line:#e3e8e3;--red:#b91c1c;--amber:#b45309}
+/* AgendaBarber — visual igual ao app anterior: cinza claro, preto e dourado.
+   Mobile-first: tudo cabe na tela do celular, sem rolagem horizontal. */
+:root{
+  --bg:#eef0f2; --card:#ffffff; --panel2:#f6f7f8;
+  --ink:#191b1e; --muted:#5b6068; --line:#dde1e5; --nav:#141518;
+  --gold:#a97b12; --gold-strong:#8a640c; --gold-soft:#f7ecd2; --gold-dark:#d9ab3c;
+  --red:#b3352b; --green:#177245; --wa:#0f7a3d; --blue:#1d5fae; --amber:#96660a;
+  --radius:14px;
+}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
-a{color:var(--green2)}
+html{-webkit-text-size-adjust:100%}
+body{font-family:Barlow,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.02em;font-weight:600}
+h1{font-size:1.7rem;line-height:1.1}
+h2{font-size:1.35rem;margin-bottom:10px}
+h3{font-size:1.15rem}
+a{color:var(--gold-strong)}
 button{cursor:pointer;font:inherit}
-input,select,textarea{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:9px;width:100%;background:#fff}
-label{font-size:13px;font-weight:600;color:var(--muted);display:block;margin:12px 0 5px}
-.btn{background:var(--green);color:#fff;border:0;padding:10px 16px;border-radius:9px;font-weight:600}
-.btn:hover{background:var(--green2)}
-.btn.gold{background:var(--gold);color:#231a02}
-.btn.ghost{background:#fff;color:var(--green);border:1px solid var(--green)}
+input,select,textarea{font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px;width:100%;background:#fff;color:var(--ink);min-height:44px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--gold);outline-offset:1px;border-color:var(--gold)}
+label{font-size:13px;font-weight:600;color:var(--muted);display:block;margin:14px 0 6px}
+img{max-width:100%}
+
+/* Faixa barber-pole: vermelho / branco / azul */
+.stripe{height:6px;background:repeating-linear-gradient(45deg,#c0392b 0 12px,#f4f4f4 12px 24px,#2456a6 24px 36px)}
+
+/* Botões: primário dourado com texto escuro */
+.btn{background:var(--gold);color:#161310;border:0;padding:11px 18px;border-radius:10px;font-weight:700;min-height:44px}
+.btn:hover{background:var(--gold-strong);color:#fff}
+.btn.gold{background:var(--gold);color:#161310}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.btn.ghost:hover{border-color:var(--gold)}
 .btn.danger{background:#fff;color:var(--red);border:1px solid var(--red)}
-.btn.sm{padding:6px 10px;font-size:13px}
+.btn.sm{padding:7px 12px;font-size:13px;min-height:36px}
 .btn:disabled{opacity:.55;cursor:not-allowed}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+
+/* Cartões brancos */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:18px;box-shadow:0 10px 30px rgba(16,18,20,.10)}
 .muted{color:var(--muted);font-size:13px}
-h1{font-size:22px}h2{font-size:17px;margin-bottom:10px}h3{font-size:15px}
-.grid{display:grid;gap:14px}
-.grid.c2{grid-template-columns:1fr 1fr}.grid.c3{grid-template-columns:repeat(3,1fr)}.grid.c4{grid-template-columns:repeat(4,1fr)}
-@media(max-width:760px){.grid.c2,.grid.c3,.grid.c4{grid-template-columns:1fr}}
-.stat b{font-size:26px;display:block}
+.grid{display:grid;gap:12px}
+.grid.c2{grid-template-columns:1fr 1fr}
+.grid.c3{grid-template-columns:repeat(3,1fr)}
+.grid.c4{grid-template-columns:repeat(4,1fr)}
+.stat b{font-family:"Barlow Condensed",Barlow,system-ui,sans-serif;font-size:2.1rem;display:block;line-height:1.05}
 .stat span{color:var(--muted);font-size:13px}
-.linkblock{border:2px solid var(--gold);border-radius:14px;padding:16px;background:#fffdf3}
+
+/* Bloco do link de agendamento: borda dourada */
+.linkblock{border:2px solid var(--gold);border-radius:var(--radius);padding:16px;background:var(--gold-soft);margin-bottom:18px}
 .linkblock code{display:block;background:#fff;border:1px solid var(--line);border-radius:9px;padding:10px;word-break:break-all;margin:10px 0;font-size:13px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700}
-.b-agendado{background:#dbeafe;color:#1e40af}.b-confirmado{background:#dcfce7;color:#166534}.b-concluido{background:#e7e5e4;color:#44403c}.b-faltou{background:#fee2e2;color:#991b1b}.b-cancelado{background:#f3f4f6;color:#6b7280}
-table{width:100%;border-collapse:collapse;font-size:14px}
+
+/* Selos de status: fundos suaves */
+.badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
+.b-agendado{background:#fef3c7;color:#92400e}
+.b-confirmado{background:#dbeafe;color:#1e40af}
+.b-concluido{background:#dcfce7;color:#166534}
+.b-faltou{background:#fee2e2;color:#991b1b}
+.b-cancelado{background:#f3f4f6;color:#6b7280}
+
+/* Tabelas rolam por dentro do cartão, nunca a página */
+#today-list,#agenda-list,#clients-list,#services-list,#team-list,#tx-list,#report{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}
 th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{color:var(--muted);font-size:12px;text-transform:uppercase}
+
+/* ---- Painel ---- */
 #layout{display:none}
 #layout.on{display:flex;min-height:100vh}
-aside{width:230px;background:var(--green);color:#fff;padding:18px 14px;flex-shrink:0}
-aside .brand{font-weight:800;font-size:19px;margin-bottom:4px}
-aside .brand span{color:var(--gold)}
-aside .who{font-size:12px;opacity:.85;margin-bottom:18px;word-break:break-word}
-aside nav button{display:block;width:100%;text-align:left;background:transparent;border:0;color:#fff;padding:10px 12px;border-radius:9px;margin-bottom:4px;font-weight:600}
-aside nav button.active,aside nav button:hover{background:rgba(255,255,255,.14)}
+aside{width:248px;background:var(--nav);color:#fff;padding:0 14px 18px;flex-shrink:0;position:sticky;top:0;height:100vh}
+aside .stripe{margin:0 -14px 16px}
+aside .brand{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.7rem;text-transform:uppercase;letter-spacing:.02em;margin-bottom:2px}
+aside .brand span{color:var(--gold-dark)}
+aside .who{font-size:12px;opacity:.85;margin-bottom:18px;word-break:break-word;white-space:pre-line}
+aside nav button{display:block;width:100%;text-align:left;background:transparent;border:0;color:#e8e9eb;padding:11px 12px;border-radius:9px;margin-bottom:4px;font-weight:600;border-left:3px solid transparent}
+aside nav button.active,aside nav button:hover{background:rgba(217,171,60,.16);border-left-color:var(--gold-dark);color:#fff}
 aside .logout{margin-top:20px;width:100%}
-main{flex:1;padding:20px;max-width:1000px}
+main{flex:1;padding:26px 28px 90px;max-width:1160px;min-width:0}
 .topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:10px;flex-wrap:wrap}
+.topbar h1{font-size:2rem}
 .logoimg{max-height:64px;max-width:220px;object-fit:contain}
+.mobilebrand{display:none}
+.tabbar{display:none}
+
+/* Modal */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
 .modal.on{display:flex}
-.modal .box{background:#fff;border-radius:14px;padding:20px;max-width:460px;width:100%}
-.authwrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
-.authcard{background:#fff;border-radius:16px;padding:26px;max-width:420px;width:100%;box-shadow:0 10px 30px rgba(0,0,0,.12)}
-.authcard h1{color:var(--green);text-align:center}
+.modal .box{background:#fff;border-radius:var(--radius);padding:20px;max-width:460px;width:100%;box-shadow:0 10px 30px rgba(16,18,20,.25)}
+
+/* ---- Acesso (login / cadastro) ---- */
+.authwrap{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:16px}
+.authcard{background:#fff;border-radius:16px;padding:26px;max-width:420px;width:100%;box-shadow:0 10px 30px rgba(16,18,20,.10);margin-top:24px}
+.authcard>.stripe{margin:-26px -26px 18px;border-radius:16px 16px 0 0}
+.authcard h1{color:var(--ink);text-align:center}
 .authcard h1 span{color:var(--gold)}
 .tabs{display:flex;gap:8px;margin:16px 0}
-.tabs button{flex:1;padding:10px;border-radius:9px;border:1px solid var(--line);background:#f8faf8;font-weight:700}
-.tabs button.active{background:var(--green);color:#fff;border-color:var(--green)}
+.tabs button{flex:1;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-weight:700;min-height:44px}
+.tabs button.active{background:var(--gold);color:#161310;border-color:var(--gold)}
 .err{background:#fee2e2;color:#991b1b;padding:10px;border-radius:9px;font-size:14px;margin:10px 0;display:none}
 .okmsg{background:#dcfce7;color:#166534;padding:10px;border-radius:9px;font-size:14px;margin:10px 0;display:none}
-.slotgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:8px;margin-top:10px}
-.slot{padding:10px 4px;border-radius:9px;border:1px solid var(--line);background:#fff;font-weight:700;text-align:center}
-.slot.free:hover{border-color:var(--green);background:#f0fdf4}
-.slot.sel{background:var(--green);color:#fff;border-color:var(--green)}
+
+/* ---- Página de agendamento do cliente ---- */
+.authcard.booking{max-width:620px;padding:0 0 26px}
+.authcard.booking>.stripe{margin:0;border-radius:16px 16px 0 0}
+.bk-head{background:var(--nav);color:#fff;padding:22px 26px 20px;text-align:center}
+.bk-head h1{color:#fff}
+.bk-head .muted{color:#c9ccd1}
+.bk-body{padding:6px 26px 0}
+.stepnum{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:var(--gold);color:#161310;font-size:13px;font-weight:700;margin-right:8px;vertical-align:middle}
+#svc-list .pill{margin-bottom:0}
+.slotgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.slot{padding:11px 4px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:700;text-align:center;min-height:44px}
+.slot.free:hover{border-color:var(--gold);background:var(--gold-soft)}
+.slot.sel{background:var(--gold);color:#161310;border-color:var(--gold)}
 .slot.busy{opacity:.35;text-decoration:line-through;cursor:not-allowed}
-.daybtn{padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;font-weight:600}
-.daybtn.sel{background:var(--green);color:#fff;border-color:var(--green)}
-.pill{border:1px solid var(--line);background:#fff;border-radius:99px;padding:8px 14px;font-weight:600}
-.pill.sel{background:var(--green);color:#fff;border-color:var(--green)}
+#day-list{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.daybtn{padding:10px 6px;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:600;min-height:44px}
+.daybtn.sel{background:var(--gold);color:#161310;border-color:var(--gold)}
+.pill{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:56px;border:1px solid var(--line);background:#fff;border-radius:12px;padding:12px 14px;font-weight:600;text-align:left}
+.pill.sel{border-color:var(--gold);background:var(--gold-soft);box-shadow:inset 0 0 0 1px var(--gold)}
 .hidden{display:none!important}
+
+/* ---- Celular (≤760px): barra superior + abas embaixo, tudo em 1 coluna ---- */
+@media(max-width:760px){
+  .grid.c2,.grid.c3{grid-template-columns:1fr}
+  .grid.c4{grid-template-columns:1fr 1fr}
+  .stat b{font-size:1.8rem}
+  .card{padding:16px}
+  #layout.on{flex-direction:column}
+  aside{display:none}
+  main{padding:14px 14px 110px;max-width:none}
+  .topbar h1{font-size:1.6rem}
+  .mobilebrand{display:block;background:var(--nav);color:#fff;position:sticky;top:0;z-index:40}
+  .mobilebrand .brand{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.5rem;text-transform:uppercase;letter-spacing:.02em;padding:10px 16px 12px}
+  .mobilebrand .brand span{color:var(--gold-dark)}
+  .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;background:var(--nav);z-index:45;padding:4px 2px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(0,0,0,.25)}
+  .tabbar button{flex:1;min-width:0;background:transparent;border:0;color:#c9ccd1;font-size:.62rem;font-weight:600;line-height:1.15;padding:8px 1px 6px;min-height:52px;border-top:3px solid transparent}
+  .tabbar button.active{color:var(--gold-dark);border-top-color:var(--gold-dark)}
+  .authcard{margin-top:12px;padding:20px}
+  .authcard>.stripe{margin:-20px -20px 16px}
+  .authcard.booking{padding:0 0 20px}
+  .bk-body{padding:4px 16px 0}
+  .bk-head{padding:18px 16px 16px}
+  .authwrap{padding:12px}
+  .linkblock code{font-size:12px}
+  .card form .btn{width:100%}
+  .row .btn{flex:1 1 46%}
+  .modal .box{padding:16px}
+}
+@media(min-width:560px){
+  .slotgrid{grid-template-columns:repeat(5,1fr)}
+  #day-list{grid-template-columns:repeat(7,1fr)}
+}

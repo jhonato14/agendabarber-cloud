@@ -4,23 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Agendar horário — AgendaBarber</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div class="authwrap" style="align-items:flex-start">
-  <div class="authcard" style="max-width:560px">
-    <div id="shop-head" style="text-align:center"></div>
+  <div class="authcard booking">
+    <div class="stripe"></div>
+    <div class="bk-head">
+      <div id="shop-head" style="text-align:center"></div>
+    </div>
+    <div class="bk-body">
     <div class="err" id="bk-err"></div>
     <div id="bk-form">
-      <label>Serviço</label>
+      <label><span class="stepnum">1</span>Serviço</label>
       <div id="svc-list" class="grid"></div>
-      <label>Barbeiro</label>
+      <label><span class="stepnum">2</span>Barbeiro</label>
       <div id="barber-list" class="row"></div>
-      <label>Dia</label>
-      <div id="day-list" class="row" style="overflow-x:auto"></div>
-      <label>Horário</label>
+      <label><span class="stepnum">3</span>Dia</label>
+      <div id="day-list"></div>
+      <label><span class="stepnum">4</span>Horário</label>
       <div id="slot-list" class="slotgrid"></div>
-      <label>Seu nome</label>
+      <label><span class="stepnum">5</span>Seu nome</label>
       <input id="bk-name" placeholder="Seu nome" autocomplete="name">
       <label>Seu celular (com DDD)</label>
       <input id="bk-phone" placeholder="(11) 99999-9999" inputmode="tel" autocomplete="tel">
@@ -33,6 +40,7 @@
       <a id="bk-wa" class="btn" style="display:inline-block;text-decoration:none" target="_blank">Enviar pedido no WhatsApp</a>
       <p class="muted" style="margin-top:12px">Mostre esta confirmação quando chegar na barbearia.</p>
       <button class="btn ghost" style="margin-top:8px" onclick="location.reload()">Fazer outro agendamento</button>
+    </div>
     </div>
   </div>
 </div>
