@@ -1,15 +1,184 @@
-// Banco de dados SQLite (node:sqlite, embutido no Node 22.5+).
-// Um arquivo, sem serviços externos. Cada conta = uma barbearia,
-// e TODOS os dados carregam account_id: nada vaza entre contas.
-const { DatabaseSync } = require('node:sqlite');
+// Camada de dados do AgendaBarber — dois backends, mesma interface:
+// - Postgres (Neon) quando DATABASE_URL está definida;
+// - SQLite local (node:sqlite) como fallback sem a variável.
+// A interface é a mesma nos dois: db.prepare(sql) com .get/.all/.run
+// (tudo promise) e seedAccount(accountId) async. O SQL do app usa `?`
+// como placeholder; na camada Postgres ele é convertido para $1, $2...
+// O servidor registra no log qual banco está em uso, sem exibir a
+// connection string.
 const path = require('path');
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'agendabarber.db');
-const db = new DatabaseSync(DB_PATH);
+const USE_POSTGRES = Boolean(process.env.DATABASE_URL);
 
-db.exec('PRAGMA foreign_keys = ON');
+// ---------- Conversor de placeholders: ? -> $1, $2... ----------
+// Entende strings com aspas simples ('' escapa) e comentários --,
+// então um `?` dentro de texto não vira placeholder.
+function toPg(sql) {
+  let out = '';
+  let n = 0;
+  let inStr = false;
+  let inLineComment = false;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (inLineComment) {
+      out += c;
+      if (c === '\n') inLineComment = false;
+      continue;
+    }
+    if (inStr) {
+      out += c;
+      if (c === "'") {
+        if (sql[i + 1] === "'") { out += "'"; i++; }
+        else inStr = false;
+      }
+      continue;
+    }
+    if (c === "'") { inStr = true; out += c; continue; }
+    if (c === '-' && sql[i + 1] === '-') { inLineComment = true; out += '--'; i++; continue; }
+    if (c === '?') { n++; out += `$${n}`; continue; }
+    out += c;
+  }
+  return out;
+}
 
-db.exec(`
+// ---------- Esquema (Postgres) ----------
+// Contém TODAS as tabelas e colunas atuais, incluindo as das últimas
+// mudanças: barber_logins, sessions com role/barber_id e telefone do
+// cliente anulável (no Postgres, como no SQLite, vários NULLs são
+// aceitos no UNIQUE). Ordem pensada para as chaves estrangeiras:
+// barber_logins referencia barbers, então barbers vem antes.
+const PG_SCHEMA = `
+CREATE TABLE IF NOT EXISTS accounts (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  login TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  whatsapp TEXT DEFAULT '',
+  logo TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS services (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  duration_min INTEGER NOT NULL DEFAULT 30,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS barbers (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  commission DOUBLE PRECISION NOT NULL DEFAULT 40,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+-- Acesso exclusivo por barbeiro: cada barbeiro da Equipe pode ter um
+-- login próprio (e-mail ou celular) com senha. O login vale só para ver
+-- a agenda dele e a comissão dele — o papel é guardado na sessão.
+CREATE TABLE IF NOT EXISTS barber_logins (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  barber_id INTEGER NOT NULL REFERENCES barbers(id) ON DELETE CASCADE,
+  login TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(account_id, login),
+  UNIQUE(barber_id)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'owner',
+  barber_id INTEGER,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  phone TEXT, -- opcional: cliente pode ser criado sem telefone (NULL)
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(account_id, phone)
+);
+
+CREATE TABLE IF NOT EXISTS appointments (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  service_id INTEGER NOT NULL REFERENCES services(id),
+  barber_id INTEGER REFERENCES barbers(id),
+  date TEXT NOT NULL,
+  time TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'agendado',
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  description TEXT NOT NULL,
+  amount DOUBLE PRECISION NOT NULL,
+  date TEXT NOT NULL,
+  category TEXT DEFAULT ''
+);
+`;
+
+// ---------- Backend Postgres ----------
+function createPgBackend(pool) {
+  const ready = (async () => {
+    await pool.query(PG_SCHEMA);
+  })();
+  return {
+    kind: 'postgres',
+    ready,
+    prepare(sql) {
+      const pgSql = toPg(sql);
+      return {
+        get: async (...params) => {
+          const r = await pool.query(pgSql, params);
+          return r.rows[0];
+        },
+        all: async (...params) => {
+          const r = await pool.query(pgSql, params);
+          return r.rows;
+        },
+        run: async (...params) => {
+          // O app lê lastInsertRowid depois de INSERT; no Postgres
+          // isso vem de RETURNING id. Só vale para as tabelas com
+          // coluna id (sessions tem token como chave e não tem id).
+          let q = pgSql;
+          let returning = false;
+          const m = /^\s*insert\s+into\s+"?(\w+)/i.exec(q);
+          if (m && ['accounts', 'services', 'barbers', 'barber_logins', 'clients', 'appointments', 'transactions'].includes(m[1].toLowerCase()) && !/returning\b/i.test(q)) {
+            q += ' RETURNING id';
+            returning = true;
+          }
+          const r = await pool.query(q, params);
+          return {
+            lastInsertRowid: returning && r.rows[0] ? r.rows[0].id : undefined,
+            changes: r.rowCount,
+          };
+        },
+      };
+    },
+    close: async () => { await pool.end(); },
+  };
+}
+
+// ---------- Backend SQLite (fallback local) ----------
+function createSqliteBackend(dbPath) {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec(`
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -91,15 +260,15 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 `);
 
-// Migração: telefone do cliente passa a ser opcional (era NOT NULL).
-// Com phone NOT NULL, um cliente sem telefone teria que usar '' — e o
-// UNIQUE(account_id, phone) barraria o segundo cliente sem telefone.
-// Com NULL, o SQLite aceita vários NULLs no UNIQUE. Bancos antigos são
-// recriados com '' convertido para NULL; dados existentes não se perdem.
-const _phoneCol = db.prepare("SELECT `notnull` FROM pragma_table_info('clients') WHERE name = 'phone'").get();
-if (_phoneCol && _phoneCol.notnull === 1) {
-  db.exec('PRAGMA foreign_keys = OFF');
-  db.exec(`
+  // Migração: telefone do cliente passa a ser opcional (era NOT NULL).
+  // Com phone NOT NULL, um cliente sem telefone teria que usar '' — e o
+  // UNIQUE(account_id, phone) barraria o segundo cliente sem telefone.
+  // Com NULL, o SQLite aceita vários NULLs no UNIQUE. Bancos antigos são
+  // recriados com '' convertido para NULL; dados existentes não se perdem.
+  const _phoneCol = db.prepare("SELECT `notnull` FROM pragma_table_info('clients') WHERE name = 'phone'").get();
+  if (_phoneCol && _phoneCol.notnull === 1) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`
     CREATE TABLE clients_new (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -113,20 +282,80 @@ if (_phoneCol && _phoneCol.notnull === 1) {
     DROP TABLE clients;
     ALTER TABLE clients_new RENAME TO clients;
   `);
-  db.exec('PRAGMA foreign_keys = ON');
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+
+  // Migração: a sessão passa a carregar o papel de quem entrou
+  // ('owner' = dono da barbearia, 'barber' = barbeiro com acesso próprio)
+  // e, no caso do barbeiro, o id dele. Sessões antigas continuam valendo
+  // como dono (valor padrão). SQL padrão, sem truque de SQLite.
+  const _sessCols = db.prepare("SELECT name FROM pragma_table_info('sessions')").all().map((r) => r.name);
+  if (!_sessCols.includes('role')) {
+    db.exec("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'");
+  }
+  if (!_sessCols.includes('barber_id')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN barber_id INTEGER');
+  }
+
+  return {
+    kind: 'sqlite',
+    ready: Promise.resolve(),
+    prepare(sql) {
+      const stmt = db.prepare(sql);
+      return {
+        get: async (...params) => stmt.get(...params),
+        all: async (...params) => stmt.all(...params),
+        run: async (...params) => {
+          const info = stmt.run(...params);
+          return { lastInsertRowid: info.lastInsertRowid, changes: info.changes };
+        },
+      };
+    },
+    close: async () => { db.close(); },
+  };
 }
 
-// Migração: a sessão passa a carregar o papel de quem entrou
-// ('owner' = dono da barbearia, 'barber' = barbeiro com acesso próprio)
-// e, no caso do barbeiro, o id dele. Sessões antigas continuam valendo
-// como dono (valor padrão). SQL padrão, sem truque de SQLite.
-const _sessCols = db.prepare("SELECT name FROM pragma_table_info('sessions')").all().map((r) => r.name);
-if (!_sessCols.includes('role')) {
-  db.exec("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'");
+// ---------- Escolha do backend ----------
+let backend;
+if (USE_POSTGRES) {
+  // Pool pequeno (o plano gratuito da Neon limita conexões) e com
+  // tempo generoso na primeira conexão: o compute da Neon suspende
+  // após inatividade e pode demorar alguns segundos para acordar.
+  // Erros de conexão ociosos só são registrados — não derrubam o
+  // servidor; a próxima requisição tenta de novo.
+  const { Pool } = require('pg');
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: { rejectUnauthorized: false }, // SSL exigido pela Neon
+    max: 5,
+    connectionTimeoutMillis: 15000,
+    idleTimeoutMillis: 30000,
+  });
+  pool.on('error', (err) => console.error('[db] erro no pool Postgres:', err.message));
+  backend = createPgBackend(pool);
+  console.log('[db] Postgres (Neon) via DATABASE_URL');
+} else {
+  const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'agendabarber.db');
+  backend = createSqliteBackend(DB_PATH);
+  console.log('[db] SQLite local (sem DATABASE_URL)');
 }
-if (!_sessCols.includes('barber_id')) {
-  db.exec('ALTER TABLE sessions ADD COLUMN barber_id INTEGER');
+
+let dbReady = backend.ready;
+
+// Hook só para testes: troca o backend por um pool fornecido pelo
+// teste (ex.: pg-mem) antes de o servidor subir. Não usar em produção.
+function __setPoolForTests(pool) {
+  backend = createPgBackend(pool);
+  dbReady = backend.ready;
+  console.log('[db] Postgres (pool de teste)');
+  return dbReady;
 }
+
+// A interface exposta delega para o backend atual, então a troca de
+// teste acima vale também para quem já importou este módulo.
+const db = {
+  prepare: (sql) => backend.prepare(sql),
+};
 
 const DEFAULT_SERVICES = [
   { name: 'Corte social', price: 35, duration_min: 30 },
@@ -138,11 +367,19 @@ const DEFAULT_SERVICES = [
 
 // Conta nova começa LIMPA: só os serviços padrão, sem clientes,
 // sem agendamentos, sem barbeiros e sem transações de exemplo.
-function seedAccount(accountId) {
-  const ins = db.prepare(
-    'INSERT INTO services (account_id, name, price, duration_min) VALUES (?, ?, ?, ?)'
-  );
-  for (const s of DEFAULT_SERVICES) ins.run(accountId, s.name, s.price, s.duration_min);
+async function seedAccount(accountId) {
+  for (const s of DEFAULT_SERVICES) {
+    await db.prepare(
+      'INSERT INTO services (account_id, name, price, duration_min) VALUES (?, ?, ?, ?)'
+    ).run(accountId, s.name, s.price, s.duration_min);
+  }
 }
 
-module.exports = { db, seedAccount };
+async function closeDb() {
+  await backend.close();
+}
+
+module.exports = { db, seedAccount, closeDb, __setPoolForTests };
+// Getter: dbReady pode ser trocado pelo hook de teste antes de o
+// servidor subir, então quem importa lê sempre o valor atual.
+Object.defineProperty(module.exports, 'dbReady', { get: () => dbReady });

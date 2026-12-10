@@ -1,0 +1,209 @@
+// Suíte de testes HTTP do AgendaBarber — igual para os dois bancos
+// (Postgres emulado com pg-mem e SQLite local). Recebe a base URL de
+// um servidor já no ar e devolve quantos testes passaram/falharam.
+// Uso: node test/test-pg.js  |  node test/test-sqlite.js
+let passed = 0;
+let failed = 0;
+function check(name, cond, extra) {
+  if (cond) { passed++; console.log(`  ok - ${name}`); }
+  else { failed++; console.log(`  FALHOU - ${name}${extra ? ` (${extra})` : ''}`); }
+}
+
+async function api(base, method, path, body, cookie) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (cookie) headers.Cookie = cookie;
+  const res = await fetch(base + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* sem corpo */ }
+  return { status: res.status, data, setCookie: res.headers.getSetCookie ? res.headers.getSetCookie() : [] };
+}
+function cookieFrom(res) {
+  const c = (res.setCookie || []).find((s) => s.startsWith('ab_session='));
+  return c ? c.split(';')[0] : '';
+}
+// Próxima data que não seja domingo (a API fecha domingo).
+function nextOpenDate(daysAhead = 3) {
+  const d = new Date();
+  d.setDate(d.getDate() + daysAhead);
+  while (d.getDay() === 0) d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function runTests(base) {
+  console.log(`Testando ${base}`);
+  const date = nextOpenDate(3);
+
+  // ---------- 1. Cadastro e login do dono ----------
+  let r = await api(base, 'POST', '/api/auth/signup', { name: 'Barbearia Teste', login: 'dono@teste.com', password: 'senha123', whatsapp: '85999999999' });
+  check('signup dono -> 201', r.status === 201, `status ${r.status}`);
+  const slugA = r.data && r.data.slug;
+  check('slug gerado', typeof slugA === 'string' && slugA.length > 0, JSON.stringify(r.data));
+  const ownerCookie = cookieFrom(r);
+  check('cookie de sessão no signup', !!ownerCookie);
+
+  r = await api(base, 'POST', '/api/auth/signup', { name: 'Outra', login: 'dono@teste.com', password: 'senha123' });
+  check('signup com login duplicado -> 409', r.status === 409, `status ${r.status}`);
+
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  check('GET /api/data dono -> 200', r.status === 200, `status ${r.status}`);
+  check('conta nova começa com 5 serviços padrão', r.data && r.data.services && r.data.services.length === 5, JSON.stringify(r.data && r.data.services && r.data.services.length));
+  const degrade = r.data.services.find((s) => s.name === 'Degradê');
+  check('serviço Degradê R$ 40 existe', degrade && Number(degrade.price) === 40, JSON.stringify(degrade));
+
+  r = await api(base, 'POST', '/api/auth/login', { login: 'dono@teste.com', password: 'errada' });
+  check('login com senha errada -> 401', r.status === 401, `status ${r.status}`);
+
+  // ---------- 2. Equipe e acesso exclusivo do barbeiro ----------
+  r = await api(base, 'POST', '/api/barbers', { name: 'João', commission: 40, active: 1 }, ownerCookie);
+  check('criar barbeiro João -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const joaoId = r.data && r.data.id;
+  r = await api(base, 'POST', '/api/barbers', { name: 'Maria', commission: 50, active: 1 }, ownerCookie);
+  check('criar barbeira Maria -> 201', r.status === 201, `status ${r.status}`);
+  const mariaId = r.data && r.data.id;
+
+  r = await api(base, 'POST', `/api/barbers/${joaoId}/login`, { login: 'joao@teste.com', password: 'senha123' }, ownerCookie);
+  check('criar acesso do João -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'POST', `/api/barbers/${joaoId}/login`, { login: 'outro@teste.com', password: 'senha123' }, ownerCookie);
+  check('segundo acesso para o mesmo barbeiro -> 409', r.status === 409, `status ${r.status}`);
+  r = await api(base, 'POST', `/api/barbers/${mariaId}/login`, { login: 'dono@teste.com', password: 'senha123' }, ownerCookie);
+  check('acesso com login de conta de barbearia -> 409', r.status === 409, `status ${r.status}`);
+
+  r = await api(base, 'POST', '/api/auth/login', { login: 'joao@teste.com', password: 'senha123' });
+  check('login do barbeiro -> 200 com role barber', r.status === 200 && r.data && r.data.role === 'barber', `status ${r.status} ${JSON.stringify(r.data)}`);
+  const barberCookie = cookieFrom(r);
+
+  r = await api(base, 'GET', '/api/data', undefined, barberCookie);
+  check('barbeiro vê /api/data -> 200', r.status === 200, `status ${r.status}`);
+  check('barbeiro não vê clientes/serviços/transações', r.data && r.data.clients.length === 0 && r.data.services.length === 0 && r.data.transactions.length === 0, JSON.stringify({ c: r.data.clients.length, s: r.data.services.length }));
+  check('barbeiro vê só o próprio cadastro em barbers', r.data && r.data.barbers.length === 1 && r.data.barbers[0].name === 'João', JSON.stringify(r.data.barbers));
+
+  for (const [m, p, b] of [
+    ['POST', '/api/services', { name: 'X', price: 1 }],
+    ['POST', '/api/barbers', { name: 'X' }],
+    ['POST', '/api/clients', { name: 'X' }],
+    ['POST', '/api/appointments', { client_name: 'X', service_id: 1, date, time: '10:00' }],
+    ['PUT', '/api/settings', { name: 'X' }],
+  ]) {
+    r = await api(base, m, p, b, barberCookie);
+    check(`barbeiro ${m} ${p} -> 403`, r.status === 403, `status ${r.status}`);
+  }
+
+  // ---------- 3. Novo agendamento sem cadastrar o cliente antes ----------
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const clientsBefore = r.data.clients.length;
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'Carlos', service_id: degrade.id, barber_id: joaoId, date, time: '10:00' }, ownerCookie);
+  check('agendamento com nome novo e sem telefone -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const apptJoaoId = r.data && r.data.id;
+  const carlosId = r.data && r.data.client_id;
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const carlos = r.data.clients.find((c) => c.id === carlosId);
+  check('cliente criado sem telefone (phone null)', carlos && (carlos.phone === null || carlos.phone === ''), JSON.stringify(carlos));
+  check('clientes cresceu 1', r.data.clients.length === clientsBefore + 1, `${r.data.clients.length} vs ${clientsBefore + 1}`);
+
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'Ana', service_id: degrade.id, date, time: '11:00' }, ownerCookie);
+  check('segundo cliente sem telefone -> 201 (UNIQUE com NULL)', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const anaId = r.data && r.data.client_id;
+
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'ana', service_id: degrade.id, date, time: '12:00' }, ownerCookie);
+  check('nome igual ignorando maiúsculas reutiliza o cliente', r.status === 201 && r.data.client_id === anaId, `status ${r.status} ${JSON.stringify(r.data)}`);
+
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'Bruno', client_phone: '(85) 98888-7777', service_id: degrade.id, date, time: '13:00' }, ownerCookie);
+  check('cliente novo com telefone -> 201', r.status === 201, `status ${r.status}`);
+  const brunoId = r.data && r.data.client_id;
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'Outro Nome', client_phone: '85988887777', service_id: degrade.id, date, time: '14:00' }, ownerCookie);
+  check('telefone existente reutiliza o cliente mesmo com nome diferente', r.status === 201 && r.data.client_id === brunoId, `status ${r.status} ${JSON.stringify(r.data)}`);
+
+  r = await api(base, 'POST', '/api/appointments', { service_id: degrade.id, date, time: '15:00' }, ownerCookie);
+  check('agendamento sem nome do cliente -> 400', r.status === 400, `status ${r.status}`);
+
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'Carlos', service_id: degrade.id, barber_id: joaoId, date, time: '10:00' }, ownerCookie);
+  check('mesmo barbeiro e horário ocupado -> 409', r.status === 409, `status ${r.status}`);
+
+  // ---------- 4. Barbeiro muda status: só dos próprios ----------
+  r = await api(base, 'PUT', `/api/appointments/${apptJoaoId}/status`, { status: 'concluído' }, barberCookie);
+  check('barbeiro conclui o próprio agendamento -> 200', r.status === 200, `status ${r.status} ${JSON.stringify(r.data)}`);
+
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'Paulo', service_id: degrade.id, barber_id: mariaId, date, time: '16:00' }, ownerCookie);
+  const apptMariaId = r.data && r.data.id;
+  r = await api(base, 'PUT', `/api/appointments/${apptMariaId}/status`, { status: 'concluído' }, barberCookie);
+  check('barbeiro mudar status de outro barbeiro -> 403', r.status === 403, `status ${r.status}`);
+
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const done = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('agendamento do João está concluído com preço do serviço', done && done.status === 'concluído' && Number(done.service_price) === 40, JSON.stringify(done));
+  const joao = r.data.barbers.find((b) => b.id === joaoId);
+  check('comissão do João é 40% (base do cálculo nomeado)', joao && Number(joao.commission) === 40 && joao.name === 'João', JSON.stringify(joao));
+  check('comissão esperada: R$ 40 x 40% = R$ 16,00', Number(done.service_price) * Number(joao.commission) / 100 === 16);
+
+  // ---------- 5. Página pública: slots, reserva e cancelamento ----------
+  r = await api(base, 'GET', `/api/public/${slugA}`);
+  check('página pública da barbearia -> 200', r.status === 200 && r.data && r.data.services.length === 5, `status ${r.status}`);
+  r = await api(base, 'GET', `/api/public/${slugA}/slots?date=${date}`);
+  check('slots do dia retornam 09:00-18:30', r.status === 200 && r.data.slots.length === 20 && r.data.slots[0].time === '09:00', `status ${r.status} n=${r.data && r.data.slots && r.data.slots.length}`);
+  const slot10 = r.data.slots.find((s) => s.time === '10:00');
+  check('slot 10:00 livre sem preferência (Maria está livre)', slot10 && slot10.free === true, JSON.stringify(slot10));
+  r = await api(base, 'GET', `/api/public/${slugA}/slots?date=${date}&barber_id=${joaoId}`);
+  const slot10Joao = r.data.slots.find((s) => s.time === '10:00');
+  check('slot 10:00 ocupado para o João (agendamento dele)', slot10Joao && slot10Joao.free === false, JSON.stringify(slot10Joao));
+
+  // domingo: encontra o próximo domingo
+  const dSun = new Date();
+  while (dSun.getDay() !== 0) dSun.setDate(dSun.getDate() + 1);
+  const sunday = `${dSun.getFullYear()}-${String(dSun.getMonth() + 1).padStart(2, '0')}-${String(dSun.getDate()).padStart(2, '0')}`;
+  r = await api(base, 'GET', `/api/public/${slugA}/slots?date=${sunday}`);
+  check('domingo retorna 0 slots', r.status === 200 && r.data.slots.length === 0, `n=${r.data && r.data.slots && r.data.slots.length}`);
+  r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Dom', phone: '85911112222', service_id: degrade.id, date: sunday, time: '10:00' });
+  check('reserva no domingo -> 400', r.status === 400, `status ${r.status}`);
+
+  r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Cliente Pub', phone: '(85) 97777-6666', service_id: degrade.id, barber_id: joaoId, date, time: '17:00' });
+  check('reserva pública -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const pubApptId = r.data && r.data.id;
+  r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Outro', phone: '85955554444', service_id: degrade.id, barber_id: joaoId, date, time: '17:00' });
+  check('reserva no mesmo horário/barbeiro -> 409', r.status === 409, `status ${r.status}`);
+
+  r = await api(base, 'GET', `/api/public/${slugA}/appointments?phone=85977776666`);
+  check('Meus agendamentos lista a reserva pública', r.status === 200 && r.data.appointments.length === 1 && r.data.appointments[0].id === pubApptId, `status ${r.status} ${JSON.stringify(r.data)}`);
+  check('Meus agendamentos não expõe o telefone', r.data.appointments[0] && !('phone' in r.data.appointments[0]) && !('client_phone' in r.data.appointments[0]), JSON.stringify(r.data.appointments[0]));
+
+  r = await api(base, 'POST', `/api/public/${slugA}/appointments/${pubApptId}/cancel`, { phone: '85900001111' });
+  check('cancelar com telefone errado -> 404', r.status === 404, `status ${r.status}`);
+  r = await api(base, 'POST', `/api/public/${slugA}/appointments/${pubApptId}/cancel`, { phone: '85977776666' });
+  check('cancelar com telefone certo -> 200', r.status === 200, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'GET', `/api/public/${slugA}/appointments?phone=85977776666`);
+  check('após cancelar, a lista fica vazia', r.status === 200 && r.data.appointments.length === 0, JSON.stringify(r.data));
+  r = await api(base, 'POST', `/api/public/${slugA}/appointments/${pubApptId}/cancel`, { phone: '85977776666' });
+  check('cancelar de novo -> 409', r.status === 409, `status ${r.status}`);
+  r = await api(base, 'GET', `/api/public/${slugA}/slots?date=${date}`);
+  const slot17 = r.data.slots.find((s) => s.time === '17:00');
+  check('horário cancelado volta a ficar livre', slot17 && slot17.free === true, JSON.stringify(slot17));
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const cancelled = r.data.appointments.find((a) => a.id === pubApptId);
+  check('painel mostra o agendamento como cancelado', cancelled && cancelled.status === 'cancelado', JSON.stringify(cancelled));
+
+  // ---------- 6. Ajustes / logomarca ----------
+  r = await api(base, 'PUT', '/api/settings', { logo: 'data:image/png;base64,AAAABBBB' }, ownerCookie);
+  check('salvar logomarca -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  check('logomarca aparece nos dados da conta', r.data.account && r.data.account.logo === 'data:image/png;base64,AAAABBBB', JSON.stringify(r.data.account && r.data.account.logo));
+  r = await api(base, 'PUT', '/api/settings', { logo: 'x'.repeat(2000001) }, ownerCookie);
+  check('logomarca gigante -> 400', r.status === 400, `status ${r.status}`);
+
+  // ---------- 7. Isolamento entre barbearias ----------
+  r = await api(base, 'POST', '/api/auth/signup', { name: 'Barbearia Teste', login: 'dono2@teste.com', password: 'senha123' });
+  check('segunda barbearia com mesmo nome -> 201 com slug diferente', r.status === 201 && r.data.slug !== slugA, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const slugB = r.data && r.data.slug;
+  const ownerBCookie = cookieFrom(r);
+  r = await api(base, 'GET', '/api/data', undefined, ownerBCookie);
+  check('barbearia B começa limpa (sem clientes/agendamentos de A)', r.status === 200 && r.data.clients.length === 0 && r.data.appointments.length === 0, `clients=${r.data.clients.length} appts=${r.data.appointments.length}`);
+  r = await api(base, 'GET', `/api/public/${slugB}/appointments?phone=85977776666`);
+  check('telefone de A não lista nada em B', r.status === 200 && r.data.appointments.length === 0, JSON.stringify(r.data));
+
+  console.log(`\nResultado: ${passed} passaram, ${failed} falharam`);
+  return failed;
+}
+
+module.exports = { runTests };

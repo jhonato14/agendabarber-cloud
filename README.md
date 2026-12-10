@@ -34,11 +34,31 @@ vem depois.)
 - **Conta nova começa limpa:** só os serviços padrão, sem clientes,
   agendamentos ou dados de exemplo.
 
+## Banco de dados (Neon Postgres — os dados sobrevivem aos deploys)
+
+O app usa **Postgres na Neon** quando a variável `DATABASE_URL` está
+definida, e **SQLite local** sem ela (desenvolvimento local). A troca
+é automática, em `db.js`, e o servidor registra no log qual banco
+está em uso.
+
+- **Produção (Render):** `DATABASE_URL` é a connection string do
+  projeto Neon, salva como variável de ambiente no serviço do
+  Render. Com ela, os cadastros, agendamentos e logins ficam no
+  Postgres da Neon e **não se perdem quando o app é atualizado** —
+  era o problema do SQLite em disco efêmero no plano gratuito.
+- **Local:** sem `DATABASE_URL`, o banco é o arquivo SQLite
+  `agendabarber.db`, criado na primeira execução (mesmo
+  comportamento de antes).
+- O Neon suspende o banco após inatividade: a primeira requisição
+  depois de um tempo parado pode demorar alguns segundos, até o
+  banco acordar. É normal e não derruba o servidor.
+
 ## Stack
 
-Node.js + Express + SQLite (`node:sqlite`, embutido no Node 22.5+).
-Uma única aplicação, sem serviços externos pagos. O frontend é
-servido pelo mesmo servidor.
+Node.js + Express + Postgres (`pg`) na nuvem, SQLite (`node:sqlite`,
+embutido no Node 22.5+) como fallback local. Uma única aplicação,
+sem serviços externos pagos além do plano gratuito da Neon. O
+frontend é servido pelo mesmo servidor.
 
 ## Rodar localmente
 
@@ -54,8 +74,24 @@ agendamento que aparece no painel. O banco é criado no arquivo
 Variáveis de ambiente:
 
 - `PORT` — porta do servidor (padrão 3000).
-- `DB_PATH` — caminho do arquivo SQLite (padrão `./agendabarber.db`).
+- `DATABASE_URL` — connection string do Postgres (Neon). Com ela, o
+  app usa o Postgres; sem ela, usa o SQLite local.
+- `DB_PATH` — caminho do arquivo SQLite (padrão `./agendabarber.db`;
+  só vale sem `DATABASE_URL`).
 - `NODE_ENV=production` — ativa cookie seguro (HTTPS).
+
+## Testes
+
+```bash
+npm test
+```
+
+Roda a suíte de testes HTTP duas vezes: contra Postgres emulado
+em memória (`pg-mem`, sem precisar de banco real) e contra o
+SQLite local. Cobre cadastro/login de dono e de barbeiro,
+permissões do barbeiro, agendamento sem cadastrar o cliente antes,
+agendamento público, cancelamento pelo link e isolamento entre
+barbearias.
 
 ## Deploy
 
@@ -68,11 +104,11 @@ Variáveis de ambiente:
 3. O Render dá uma URL pública (ex.: `https://agendabarber.onrender.com`).
    O link de cada barbearia passa a ser
    `https://agendabarber.onrender.com/agendar/<slug>`.
-
-> Atenção: no plano gratuito do Render o disco é efêmero — o
-> arquivo `agendabarber.db` pode ser apagado quando o serviço
-> reinicia. Para produção, use um disco persistente do Render ou
-> um Postgres (troque a camada `db.js`).
+4. No painel do Render, crie um projeto gratuito na Neon e salve a
+   connection string do banco como variável de ambiente
+   `DATABASE_URL` no serviço (Environment → Add variable → "Save
+   only", sem deploy). Sem ela, o app usa o SQLite em disco
+   efêmero e os dados se perdem a cada deploy.
 
 ### Docker
 
