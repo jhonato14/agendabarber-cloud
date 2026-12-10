@@ -116,6 +116,14 @@ async function enter() {
   }
   $('auth').style.display = 'none';
   $('layout').classList.add('on');
+  // Ajuda: a mesma seção dos Ajustes aparece também no fim do Início,
+  // junto ao botão de suporte. O HTML dos Ajustes continua sendo a
+  // fonte única — aqui só clonamos o cartão para o Início. O cartão
+  // mantém a classe owner-only, então o barbeiro não o vê (além de
+  // ele cair direto na Agenda e a aba Início ficar escondida).
+  const helpSrc = $('help-card');
+  const helpSlot = $('help-home-slot');
+  if (helpSrc && helpSlot && !helpSlot.firstChild) helpSlot.appendChild(helpSrc.cloneNode(true));
   if (j.role === 'barber') {
     // Visão do barbeiro: só Agenda e Minha comissão (o CSS esconde o resto).
     document.body.classList.add('barber');
