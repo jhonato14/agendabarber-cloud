@@ -393,6 +393,62 @@ app.post('/api/public/:slug/book', (req, res) => {
   });
 });
 
+// "Meus agendamentos": o cliente consulta e desmarca os próprios
+// horários usando o celular que informou ao agendar. Sem login —
+// a identificação é o telefone, como no agendamento público.
+// A busca só devolve os próximos agendamentos (agendado/confirmado)
+// daquela barbearia, com o mínimo de campos. O cancelamento só vale
+// se o telefone conferir com o do cliente do agendamento.
+app.get('/api/public/:slug/appointments', (req, res) => {
+  const phoneDigits = String(req.query.phone || '').replace(/\D/g, '');
+  if (phoneDigits.length < 10 || phoneDigits.length > 13) {
+    return res.status(400).json({ error: 'Informe um celular válido com DDD.' });
+  }
+  const account = db.prepare('SELECT id FROM accounts WHERE slug = ?').get(req.params.slug);
+  if (!account) return res.status(404).json({ error: 'Barbearia não encontrada.' });
+  const today = todayStr();
+  const now = nowHM();
+  const rows = db.prepare(`
+    SELECT a.id, a.date, a.time, a.status, s.name AS service_name, b.name AS barber_name
+    FROM appointments a
+    JOIN clients c ON c.id = a.client_id
+    JOIN services s ON s.id = a.service_id
+    LEFT JOIN barbers b ON b.id = a.barber_id
+    WHERE a.account_id = ? AND c.phone = ?
+      AND a.status IN ('agendado','confirmado')
+      AND (a.date > ? OR (a.date = ? AND a.time > ?))
+    ORDER BY a.date, a.time
+  `).all(account.id, phoneDigits, today, today, now);
+  res.json({ appointments: rows });
+});
+
+app.post('/api/public/:slug/appointments/:id/cancel', (req, res) => {
+  const phoneDigits = String((req.body || {}).phone || '').replace(/\D/g, '');
+  if (phoneDigits.length < 10 || phoneDigits.length > 13) {
+    return res.status(400).json({ error: 'Informe um celular válido com DDD.' });
+  }
+  const account = db.prepare('SELECT id FROM accounts WHERE slug = ?').get(req.params.slug);
+  if (!account) return res.status(404).json({ error: 'Barbearia não encontrada.' });
+  const appt = db.prepare(`
+    SELECT a.id, a.date, a.time, a.status, c.phone AS client_phone
+    FROM appointments a JOIN clients c ON c.id = a.client_id
+    WHERE a.id = ? AND a.account_id = ?
+  `).get(req.params.id, account.id);
+  // Mensagem genérica: não revelar se o agendamento existe nem se o
+  // telefone é de outro cliente.
+  if (!appt || appt.client_phone !== phoneDigits) {
+    return res.status(404).json({ error: 'Agendamento não encontrado ou telefone não confere.' });
+  }
+  if (!['agendado', 'confirmado'].includes(appt.status)) {
+    return res.status(409).json({ error: 'Esse agendamento já foi cancelado ou concluído.' });
+  }
+  if (appt.date < todayStr() || (appt.date === todayStr() && appt.time <= nowHM())) {
+    return res.status(400).json({ error: 'Esse horário já passou.' });
+  }
+  db.prepare("UPDATE appointments SET status = 'cancelado' WHERE id = ?").run(appt.id);
+  res.json({ ok: true });
+});
+
 // Página pública de agendamento (HTML único; o slug vem da URL)
 app.get('/agendar/:slug', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'agendar.html'));

@@ -41,6 +41,18 @@
       <p class="muted" style="margin-top:12px">Mostre esta confirmação quando chegar na barbearia.</p>
       <button class="btn ghost" style="margin-top:8px" onclick="location.reload()">Fazer outro agendamento</button>
     </div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:24px 0 6px">
+    <div id="bk-mine">
+      <h2 style="text-align:center">Meus agendamentos</h2>
+      <p class="muted" style="text-align:center">Já agendou aqui? Digite o celular que você usou para ver seus próximos horários — e desmarcar, se precisar.</p>
+      <div class="row" style="margin-top:12px">
+        <input id="my-phone" placeholder="(11) 99999-9999" inputmode="tel" autocomplete="tel" style="flex:1;min-width:180px">
+        <button class="btn gold" onclick="loadMine()">Ver meus agendamentos</button>
+      </div>
+      <div class="err" id="my-err"></div>
+      <p class="muted" id="my-empty" style="text-align:center;margin-top:12px"></p>
+      <div id="my-list" style="margin-top:12px"></div>
+    </div>
     </div>
   </div>
 </div>

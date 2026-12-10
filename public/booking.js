@@ -100,5 +100,71 @@ async function book() {
   if (!waNum) $('bk-wa').style.display = 'none';
   $('bk-form').style.display = 'none';
   $('bk-done').classList.remove('hidden');
+  // Já deixa o celular preenchido em "Meus agendamentos" e mostra o
+  // horário que acabou de marcar, com a opção de desmarcar.
+  $('my-phone').value = $('bk-phone').value;
+  loadMine();
+}
+
+// ---------- Meus agendamentos: ver e desmarcar com o celular ----------
+let MY_APPTS = [];
+function fmtDateLong(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const wd = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][dt.getDay()];
+  return `${wd}, ${d}/${m}/${y}`;
+}
+async function loadMine() {
+  const phone = $('my-phone').value.replace(/\D/g, '');
+  const errEl = $('my-err');
+  errEl.style.display = 'none';
+  $('my-empty').textContent = '';
+  $('my-list').innerHTML = '';
+  MY_APPTS = [];
+  if (phone.length < 10 || phone.length > 13) {
+    errEl.textContent = 'Informe um celular válido com DDD.';
+    errEl.style.display = 'block';
+    return;
+  }
+  const r = await fetch(`/api/public/${slug}/appointments?phone=${phone}`);
+  const j = await r.json();
+  if (!r.ok) {
+    errEl.textContent = j.error || 'Não foi possível buscar seus agendamentos.';
+    errEl.style.display = 'block';
+    return;
+  }
+  MY_APPTS = j.appointments || [];
+  if (!MY_APPTS.length) {
+    $('my-empty').textContent = 'Nenhum agendamento futuro encontrado para esse celular nesta barbearia.';
+    return;
+  }
+  $('my-list').innerHTML = MY_APPTS.map((a) => `
+    <div class="my-item">
+      <div>
+        <b>${esc(fmtDateLong(a.date))} às ${esc(a.time)}</b><br>
+        <span class="muted">${esc(a.service_name)}${a.barber_name ? ' • ' + esc(a.barber_name) : ''}</span>
+        <span class="badge b-${a.status}">${a.status === 'confirmado' ? 'Confirmado' : 'Agendado'}</span>
+      </div>
+      <button class="btn danger sm" onclick="cancelMine(${a.id})">Desmarcar</button>
+    </div>`).join('');
+}
+async function cancelMine(id) {
+  const a = MY_APPTS.find((x) => x.id === id);
+  if (!a) return;
+  if (!confirm(`Desmarcar o agendamento de ${fmtDateLong(a.date)} às ${a.time} (${a.service_name})?`)) return;
+  const phone = $('my-phone').value.replace(/\D/g, '');
+  const r = await fetch(`/api/public/${slug}/appointments/${id}/cancel`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone }),
+  });
+  const j = await r.json();
+  if (!r.ok) {
+    const errEl = $('my-err');
+    errEl.textContent = j.error || 'Não foi possível desmarcar.';
+    errEl.style.display = 'block';
+    return;
+  }
+  await loadMine();
+  loadSlots(); // o horário liberado volta a aparecer livre
 }
 loadShop();
