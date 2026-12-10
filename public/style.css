@@ -94,7 +94,7 @@ aside .brand span{color:var(--gold-dark)}
    fundo claro (cartão de acesso e rodapé da página de agendamento) fica sobre
    uma faixa escura (.authbrand / .brandfoot) para o branco continuar legível. */
 @font-face{font-family:"Brittany Signature";src:url("/fonts/BrittanySignature.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
-.brand-sig{display:block;font-family:"Brittany Signature",cursive;font-size:1.35rem;line-height:1;margin-top:-4px;color:#fff;text-decoration:none;text-transform:none}
+.brand-sig{display:block;font-family:"Brittany Signature",cursive;font-size:1.15rem;line-height:1;margin-top:-4px;color:#fff;text-decoration:none;text-transform:none}
 .brand-sig:hover{text-decoration:underline}
 .authcard .brand-sig{text-align:center;margin:-4px 0 10px}
 aside .brand-sig{margin-bottom:14px}
