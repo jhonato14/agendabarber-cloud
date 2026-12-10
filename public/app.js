@@ -11,11 +11,19 @@ const todayStr = () => { const d = new Date(); return d.toISOString().slice(0, 1
 const fmtDate = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Total do atendimento: serviço base + extras (serviços e produtos).
-// A comissão do barbeiro é só sobre serviços (base + extras de
-// serviço); produto vendido não entra na comissão. Os totais já vêm
-// calculados do servidor; o fallback é só segurança.
+// A comissão do barbeiro é (serviços × % do barbeiro) + a comissão
+// de cada produto vendido (preço × qtd × % do produto). Os totais e
+// a comissão já vêm calculados do servidor; o fallback é só segurança.
 const apptTotal = (a) => a.total != null ? Number(a.total) : Number(a.service_price || 0);
 const apptServiceTotal = (a) => a.service_total != null ? Number(a.service_total) : Number(a.service_price || 0);
+const apptCommission = (a) => {
+  if (a.commission != null) return Number(a.commission);
+  const b = (DATA?.barbers || []).find((bb) => bb.id === a.barber_id);
+  const pct = b ? Number(b.commission) || 0 : 0;
+  const prodComm = (a.items || []).filter((i) => i.type === 'produto')
+    .reduce((s, i) => s + Number(i.price) * Number(i.quantity) * (Number(i.commission_pct) || 0) / 100, 0);
+  return apptServiceTotal(a) * pct / 100 + prodComm;
+};
 // Iniciais do nome (para o círculo quando o barbeiro não tem foto).
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 // Avatar do barbeiro: foto em círculo grande e visível, ou círculo com
@@ -255,7 +263,7 @@ function renderAll() {
   // já cadastrados e, ao escolher um nome, o telefone completa sozinho.
   $('ap-clients-name').innerHTML = DATA.clients.map((c) => `<option value="${esc(c.name)}" label="${esc(c.phone || '')}"></option>`).join('');
   $('ap-clients-phone').innerHTML = DATA.clients.filter((c) => c.phone).map((c) => `<option value="${esc(c.phone)}" label="${esc(c.name)}"></option>`).join('');
-  $('ap-service').innerHTML = DATA.services.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)} — ${BRL(s.price)}</option>`).join('');
+  $('ap-service').innerHTML = DATA.services.filter((s) => s.active && (s.type || 'servico') === 'servico').map((s) => `<option value="${s.id}">${esc(s.name)} — ${BRL(s.price)}</option>`).join('');
   $('ap-barber').innerHTML = `<option value="">Sem preferência</option>` + DATA.barbers.filter((b) => b.active).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
   if (!$('ap-date').value) $('ap-date').value = today;
   const upcoming = DATA.appointments.filter((x) => x.date >= today).sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time)).slice(0, 50);
@@ -266,9 +274,16 @@ function renderAll() {
     DATA.clients.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td><button class="btn sm danger" onclick="delItem('clients',${c.id})">Excluir</button></td></tr>`).join('')
   }</tbody></table>` : '<p class="muted">Nenhum cliente ainda. Clientes que agendam pelo link aparecem aqui automaticamente.</p>';
 
-  // Serviços
-  $('services-list').innerHTML = `<table><thead><tr><th>Serviço</th><th>Preço</th><th>Duração</th><th>Ativo</th><th></th></tr></thead><tbody>${
-    DATA.services.map((s) => `<tr><td>${esc(s.name)}</td><td>${BRL(s.price)}</td><td>${s.duration_min} min</td><td>${s.active ? 'Sim' : 'Não'}</td><td><button class="btn sm danger" onclick="delItem('services',${s.id})">Excluir</button></td></tr>`).join('')
+  // Serviços e produtos da tabela de preços: o produto tem comissão
+  // própria em % (editável na linha, só o dono vê essa aba); o serviço
+  // não tem comissão própria — a comissão do serviço é a % do barbeiro.
+  $('services-list').innerHTML = `<table><thead><tr><th>Item</th><th>Tipo</th><th>Preço</th><th>Comissão do produto</th><th>Duração</th><th>Ativo</th><th></th></tr></thead><tbody>${
+    DATA.services.map((s) => {
+      const isProd = (s.type || 'servico') === 'produto';
+      return `<tr><td>${esc(s.name)}</td><td>${isProd ? 'Produto' : 'Serviço'}</td><td>${BRL(s.price)}</td><td>${isProd
+        ? `<input type="number" min="0" max="100" step="1" value="${Number(s.commission_pct) || 0}" id="svc-comm-${s.id}" style="width:64px" aria-label="Comissão de ${esc(s.name)} em %"> % <button class="btn sm" onclick="saveServiceCommission(${s.id})">Salvar</button>`
+        : '<span class="muted">—</span>'}</td><td>${isProd ? '<span class="muted">—</span>' : `${s.duration_min} min`}</td><td>${s.active ? 'Sim' : 'Não'}</td><td><button class="btn sm danger" onclick="delItem('services',${s.id})">Excluir</button></td></tr>`;
+    }).join('')
   }</tbody></table>`;
 
   // Equipe: cada barbeiro pode ter um acesso exclusivo (só agenda e
@@ -295,20 +310,20 @@ function renderAll() {
   const month = today.slice(0, 7);
   const inc = DATA.transactions.filter((t) => t.type === 'income' && t.date.startsWith(month)).reduce((s, t) => s + t.amount, 0);
   const exp = DATA.transactions.filter((t) => t.type === 'expense' && t.date.startsWith(month)).reduce((s, t) => s + t.amount, 0);
-  // Comissão: só sobre serviços (serviço base + extras de serviço);
-  // produto vendido não entra na comissão do barbeiro.
+  // Comissão: (serviços × % do barbeiro) + comissão de cada produto
+  // vendido. O valor já vem calculado do servidor em cada agendamento.
   const comm = DATA.appointments.filter((x) => x.status === 'concluído' && x.date.startsWith(month) && x.barber_id)
-    .reduce((s, x) => { const b = DATA.barbers.find((bb) => bb.id === x.barber_id); return s + (apptServiceTotal(x) * (b ? b.commission : 0) / 100); }, 0);
+    .reduce((s, x) => s + apptCommission(x), 0);
   // Comissão nomeada por barbeiro, para identificar de quem é cada valor.
   const commByBarber = DATA.barbers.map((b) => {
     const list = DATA.appointments.filter((x) => x.status === 'concluído' && x.date.startsWith(month) && x.barber_id === b.id);
-    return { name: b.name, pct: b.commission, count: list.length, value: list.reduce((s, x) => s + apptServiceTotal(x) * b.commission / 100, 0) };
+    return { name: b.name, pct: b.commission, count: list.length, value: list.reduce((s, x) => s + apptCommission(x), 0) };
   }).filter((c) => c.count > 0);
   $('cash-summary').innerHTML = `<div class="grid c3">
     <div class="stat"><b>${BRL(inc)}</b><span>Entradas no mês</span></div>
     <div class="stat"><b>${BRL(exp)}</b><span>Saídas no mês</span></div>
     <div class="stat"><b>${BRL(inc - exp)}</b><span>Saldo no mês</span></div>
-    <div class="stat"><b>${BRL(comm)}</b><span>Comissões a pagar no mês (serviços concluídos)</span></div></div>
+    <div class="stat"><b>${BRL(comm)}</b><span>Comissões a pagar no mês (serviços + produtos com comissão)</span></div></div>
     <h3 style="margin:14px 0 6px">Comissão por barbeiro — no mês</h3>
     ${commByBarber.length
       ? commByBarber.map((c) => `<p style="margin-bottom:4px">Comissão de ${esc(c.name)} (${c.pct}%): <b>${BRL(c.value)}</b> — ${c.count} atendimento${c.count > 1 ? 's' : ''} concluído${c.count > 1 ? 's' : ''}</p>`).join('')
@@ -319,11 +334,12 @@ function renderAll() {
 
   // Relatórios
   // Relatórios: o faturamento de um atendimento concluído é o total
-  // (serviço base + extras); a comissão continua só sobre serviços.
+  // (serviço base + extras); a comissão é (serviços × % do barbeiro)
+  // + a comissão de cada produto vendido.
   const rev = done.reduce((s, x) => s + apptTotal(x), 0);
   const perBarber = DATA.barbers.map((b) => {
     const list = done.filter((x) => x.barber_id === b.id);
-    return `<tr><td>${esc(b.name)}</td><td>${list.length}</td><td>${BRL(list.reduce((s, x) => s + apptTotal(x), 0))}</td><td>${BRL(list.reduce((s, x) => s + apptServiceTotal(x) * b.commission / 100, 0))}</td></tr>`;
+    return `<tr><td>${esc(b.name)}</td><td>${list.length}</td><td>${BRL(list.reduce((s, x) => s + apptTotal(x), 0))}</td><td>${BRL(list.reduce((s, x) => s + apptCommission(x), 0))}</td></tr>`;
   }).join('');
   const topSvc = {};
   done.forEach((x) => { topSvc[x.service_name] = (topSvc[x.service_name] || 0) + 1; });
@@ -344,11 +360,11 @@ function renderAll() {
   if (me) {
     const myDone = DATA.appointments.filter((x) => x.status === 'concluído');
     const myMonth = myDone.filter((x) => x.date.startsWith(today.slice(0, 7)));
-    const commOf = (list) => list.reduce((s, x) => s + apptServiceTotal(x) * me.commission / 100, 0);
+    const commOf = (list) => list.reduce((s, x) => s + apptCommission(x), 0);
     const revOf = (list) => list.reduce((s, x) => s + apptTotal(x), 0);
     $('my-commission').innerHTML = `
       <h2>Comissão de ${esc(me.name)}</h2>
-      <p class="muted" style="margin-bottom:14px">Você recebe ${me.commission}% sobre cada serviço concluído. Produtos vendidos não entram na comissão.</p>
+      <p class="muted" style="margin-bottom:14px">Você recebe ${me.commission}% sobre cada serviço concluído e a comissão de cada produto que você vender.</p>
       <div class="grid c3">
         <div class="stat"><b>${myMonth.length}</b><span>Atendimentos concluídos no mês</span></div>
         <div class="stat"><b>${BRL(revOf(myMonth))}</b><span>Faturamento dos seus serviços no mês</span></div>
@@ -357,7 +373,7 @@ function renderAll() {
       </div>
       <h3 style="margin:16px 0 8px">Seus atendimentos concluídos</h3>
       ${myDone.length ? `<div class="scrollwrap"><div class="scroller"><table><thead><tr><th>Data</th><th>Cliente</th><th>Serviço</th><th>Valor</th><th>Comissão de ${esc(me.name)}</th></tr></thead><tbody>${
-        myDone.sort((x, y) => (y.date + y.time).localeCompare(x.date + x.time)).map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.client_name)}</td><td>${esc(x.service_name)}</td><td>${BRL(apptTotal(x))}</td><td>${BRL(apptServiceTotal(x) * me.commission / 100)}</td></tr>`).join('')
+        myDone.sort((x, y) => (y.date + y.time).localeCompare(x.date + x.time)).map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.client_name)}</td><td>${esc(x.service_name)}</td><td>${BRL(apptTotal(x))}</td><td>${BRL(apptCommission(x))}</td></tr>`).join('')
       }</tbody></table></div><div class="swipe-hint">Arraste para o lado →</div></div>` : '<p class="muted">Nenhum atendimento concluído ainda.</p>'}`;
   }
 
@@ -400,13 +416,18 @@ function openApptItems(id) {
 function renderApptItemsModal(a) {
   const blocked = ['cancelado', 'faltou'].includes(a.status);
   const items = a.items || [];
+  // Comissão por item: serviço usa a % do barbeiro; produto mostra a
+  // % dele e o valor que o barbeiro ganha naquela venda.
+  const itemComm = (it) => it.type === 'produto'
+    ? `${Number(it.commission_pct) || 0}% — ${BRL(Number(it.price) * Number(it.quantity) * (Number(it.commission_pct) || 0) / 100)}`
+    : '<span class="muted">% do barbeiro</span>';
   $('modal-box').innerHTML = `<h2>Itens do atendimento</h2>
     <p class="muted">${esc(a.client_name)} — ${esc(a.service_name)} — ${fmtDate(a.date)} às ${a.time} ${statusBadge(a.status)}</p>
-    <table><thead><tr><th>Item</th><th>Tipo</th><th>Qtd.</th><th>Preço</th><th></th></tr></thead><tbody>
-      <tr><td>${esc(a.service_name)}</td><td>Serviço</td><td>1</td><td>${BRL(a.service_price)}</td><td><span class="muted">base</span></td></tr>
-      ${items.map((it) => `<tr><td>${esc(it.name)}</td><td>${it.type === 'servico' ? 'Serviço' : 'Produto'}</td><td>${it.quantity}</td><td>${BRL(it.price * it.quantity)}</td><td>${blocked ? '' : `<button class="btn sm danger" onclick="removeApptItem(${it.id})">Remover</button>`}</td></tr>`).join('')}
+    <table><thead><tr><th>Item</th><th>Tipo</th><th>Qtd.</th><th>Preço</th><th>Comissão</th><th></th></tr></thead><tbody>
+      <tr><td>${esc(a.service_name)}</td><td>Serviço</td><td>1</td><td>${BRL(a.service_price)}</td><td><span class="muted">% do barbeiro</span></td><td><span class="muted">base</span></td></tr>
+      ${items.map((it) => `<tr><td>${esc(it.name)}</td><td>${it.type === 'servico' ? 'Serviço' : 'Produto'}</td><td>${it.quantity}</td><td>${BRL(it.price * it.quantity)}</td><td>${itemComm(it)}</td><td>${blocked ? '' : `<button class="btn sm danger" onclick="removeApptItem(${it.id})">Remover</button>`}</td></tr>`).join('')}
     </tbody></table>
-    <p style="margin-top:10px"><b>Total do atendimento: ${BRL(apptTotal(a))}</b></p>
+    <p style="margin-top:10px"><b>Total do atendimento: ${BRL(apptTotal(a))}</b><br><span class="muted">Comissão do barbeiro neste atendimento: ${BRL(apptCommission(a))}</span></p>
     ${blocked
       ? `<p class="muted">Agendamento ${a.status}: não dá para adicionar itens.</p><div class="row" style="margin-top:14px"><button class="btn ghost" onclick="closeModal()">Fechar</button></div>`
       : `<h3 style="margin-top:14px">Adicionar item</h3>
@@ -414,30 +435,40 @@ function renderApptItemsModal(a) {
       <label>Item da tabela de preços (opcional)</label>
       <select id="ai-source" onchange="fillApptItemFromService()">
         <option value="">Avulso — digitar nome e preço</option>
-        ${DATA.services.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)} — ${BRL(s.price)}</option>`).join('')}
+        ${DATA.services.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)} — ${BRL(s.price)}${(s.type || 'servico') === 'produto' ? ' (Produto)' : ''}</option>`).join('')}
       </select>
       <div class="grid c2" style="margin-top:8px">
-        <div><label>Tipo</label><select id="ai-type"><option value="servico">Serviço</option><option value="produto">Produto</option></select></div>
+        <div><label>Tipo</label><select id="ai-type" onchange="toggleApptItemCommission()"><option value="servico">Serviço</option><option value="produto">Produto</option></select></div>
         <div><label>Quantidade</label><input id="ai-qty" type="number" min="1" step="1" value="1" required></div>
       </div>
       <label>Nome do item</label><input id="ai-name" required placeholder="Ex.: Pigmentação, Pomada modeladora">
       <label>Preço (R$)</label><input id="ai-price" type="number" min="0" step="0.01" required placeholder="0,00">
+      <div id="ai-comm-wrap" style="display:none"><label>Comissão do produto (%) — o barbeiro ganha essa % sobre a venda</label><input id="ai-comm" type="number" min="0" max="100" step="1" value="0"></div>
       <div class="row" style="margin-top:14px"><button class="btn">Adicionar</button><button type="button" class="btn ghost" onclick="closeModal()">Fechar</button></div>
     </form>`}`;
   $('modal').classList.add('on');
 }
-// Escolher um serviço da tabela preenche nome, preço e tipo; o
-// barbeiro pode ajustar o preço na hora se precisar (ex.: desconto).
+// O campo de comissão só aparece para produto: serviço extra usa a
+// % do barbeiro e não tem comissão própria.
+function toggleApptItemCommission() {
+  const wrap = $('ai-comm-wrap');
+  if (wrap) wrap.style.display = $('ai-type').value === 'produto' ? '' : 'none';
+}
+// Escolher um item da tabela preenche nome, preço e tipo; o barbeiro
+// pode ajustar o preço na hora se precisar (ex.: desconto). Produto da
+// tabela já traz a comissão % cadastrada — também ajustável na hora.
 // O barbeiro logado não recebe a tabela (visão restrita), então para
-// ele só existe a opção avulsa.
+// ele só existe a opção avulsa, com a comissão começando em 0%.
 function fillApptItemFromService() {
   const id = Number($('ai-source').value);
-  if (!id) return;
+  if (!id) { $('ai-comm').value = 0; toggleApptItemCommission(); return; }
   const s = (DATA?.services || []).find((x) => x.id === id);
   if (!s) return;
   $('ai-name').value = s.name;
   $('ai-price').value = s.price;
-  $('ai-type').value = 'servico';
+  $('ai-type').value = (s.type || 'servico') === 'produto' ? 'produto' : 'servico';
+  if (s.type === 'produto') $('ai-comm').value = Number(s.commission_pct) || 0;
+  toggleApptItemCommission();
 }
 async function addApptItem(e) {
   e.preventDefault();
@@ -448,6 +479,7 @@ async function addApptItem(e) {
       name: $('ai-name').value.trim(),
       price: Number($('ai-price').value),
       quantity: Number($('ai-qty').value),
+      commission_pct: $('ai-type').value === 'produto' ? Number($('ai-comm').value || 0) : 0,
     }) });
     await loadData();
     const a = (DATA?.appointments || []).find((x) => x.id === id);
@@ -532,9 +564,39 @@ async function createClient(e) {
 }
 async function createService(e) {
   e.preventDefault();
+  const type = $('sv-type').value;
   try {
-    await api('/api/services', { method: 'POST', body: JSON.stringify({ name: $('sv-name').value, price: Number($('sv-price').value), duration_min: Number($('sv-dur').value), active: 1 }) });
-    $('sv-name').value = ''; $('sv-price').value = ''; $('sv-dur').value = 30;
+    await api('/api/services', { method: 'POST', body: JSON.stringify({
+      name: $('sv-name').value,
+      price: Number($('sv-price').value),
+      duration_min: type === 'produto' ? 0 : Number($('sv-dur').value),
+      type,
+      commission_pct: type === 'produto' ? Number($('sv-comm').value || 0) : 0,
+      active: 1,
+    }) });
+    $('sv-name').value = ''; $('sv-price').value = ''; $('sv-dur').value = 30; $('sv-comm').value = 0;
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+// No formulário de Serviços: produto não tem duração e tem comissão
+// própria em %; serviço tem duração e usa a % do barbeiro.
+function toggleServiceForm() {
+  const isProd = $('sv-type').value === 'produto';
+  $('sv-dur-wrap').style.display = isProd ? 'none' : '';
+  $('sv-comm-wrap').style.display = isProd ? '' : 'none';
+}
+// Edição da comissão do produto na tabela de preços (só o dono vê
+// essa aba). Envia todos os campos do item: o servidor mescla com o
+// que já existe, mas o corpo completo evita apagar qualquer campo.
+async function saveServiceCommission(id) {
+  const s = (DATA?.services || []).find((x) => x.id === id);
+  if (!s) return;
+  const cp = Number($(`svc-comm-${id}`).value);
+  if (!Number.isFinite(cp) || cp < 0 || cp > 100) return alert('Comissão inválida: use um valor de 0 a 100%.');
+  try {
+    await api(`/api/services/${id}`, { method: 'PUT', body: JSON.stringify({
+      name: s.name, price: s.price, duration_min: s.duration_min, type: s.type, commission_pct: cp, active: s.active,
+    }) });
     await loadData();
   } catch (err) { alert(err.message); }
 }

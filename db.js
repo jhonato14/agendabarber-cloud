@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS services (
   name TEXT NOT NULL,
   price DOUBLE PRECISION NOT NULL DEFAULT 0,
   duration_min INTEGER NOT NULL DEFAULT 30,
+  -- Tipo: 'servico' é agendável (corte, barba…); 'produto' só é vendido
+  -- no atendimento (pomada, shampoo…) e não aparece para agendar.
+  -- Produto tem comissão própria em % (o barbeiro ganha sobre a venda);
+  -- serviço não tem comissão própria — a comissão do serviço é a % do
+  -- barbeiro, então commission_pct de serviço é sempre 0.
+  type TEXT NOT NULL DEFAULT 'servico',
+  commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1
 );
 
@@ -135,7 +142,12 @@ CREATE TABLE IF NOT EXISTS transactions (
 -- barbeiro no atendimento (ex.: o cliente agendou só o corte e levou
 -- uma pomada). O serviço original do agendamento continua como está;
 -- o total do atendimento é o serviço base + os extras, e a comissão
--- do barbeiro é só sobre serviços (produto não entra na comissão).
+-- do barbeiro é (serviços × % do barbeiro) + a comissão de cada produto
+-- vendido (preço × qtd × commission_pct do item). Serviço extra não tem
+-- comissão própria (commission_pct = 0); produto avulso começa em 0%
+-- e pode ser ajustado na hora da venda; produto da tabela de preços já
+-- traz a % cadastrada, também ajustável na hora. Item antigo, sem a
+-- coluna, vale 0% (a migração preenche com 0).
 CREATE TABLE IF NOT EXISTS appointment_items (
   id SERIAL PRIMARY KEY,
   account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -144,6 +156,7 @@ CREATE TABLE IF NOT EXISTS appointment_items (
   name TEXT NOT NULL,
   price DOUBLE PRECISION NOT NULL DEFAULT 0,
   quantity INTEGER NOT NULL DEFAULT 1,
+  commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 `;
@@ -155,6 +168,14 @@ function createPgBackend(pool) {
     // Migração: foto do barbeiro (coluna nova em tabela que já pode
     // existir com dados). O IF NOT EXISTS não apaga nada.
     await pool.query(`ALTER TABLE barbers ADD COLUMN IF NOT EXISTS photo TEXT DEFAULT ''`);
+    // Migração: tipo e comissão do produto na tabela de preços, e
+    // comissão por item nos extras do agendamento. Colunas novas em
+    // tabelas que já podem existir com dados — o IF NOT EXISTS e o
+    // DEFAULT preenchem as linhas antigas sem apagar nada (serviço
+    // antigo vira type='servico' com 0%; item antigo vira 0%).
+    await pool.query(`ALTER TABLE services ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'servico'`);
+    await pool.query(`ALTER TABLE services ADD COLUMN IF NOT EXISTS commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0`);
+    await pool.query(`ALTER TABLE appointment_items ADD COLUMN IF NOT EXISTS commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0`);
   })();
   // Erros de consulta carregam o SQL (só o texto, com $1... — sem
   // valores) para o log do servidor dizer qual consulta falhou.
@@ -246,6 +267,8 @@ CREATE TABLE IF NOT EXISTS services (
   name TEXT NOT NULL,
   price REAL NOT NULL DEFAULT 0,
   duration_min INTEGER NOT NULL DEFAULT 30,
+  type TEXT NOT NULL DEFAULT 'servico',
+  commission_pct REAL NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1
 );
 
@@ -298,6 +321,7 @@ CREATE TABLE IF NOT EXISTS appointment_items (
   name TEXT NOT NULL,
   price REAL NOT NULL DEFAULT 0,
   quantity INTEGER NOT NULL DEFAULT 1,
+  commission_pct REAL NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
@@ -345,6 +369,21 @@ CREATE TABLE IF NOT EXISTS appointment_items (
   const _barberCols = db.prepare("SELECT name FROM pragma_table_info('barbers')").all().map((r) => r.name);
   if (!_barberCols.includes('photo')) {
     db.exec("ALTER TABLE barbers ADD COLUMN photo TEXT DEFAULT ''");
+  }
+
+  // Migração: tipo e comissão do produto na tabela de preços, e
+  // comissão por item nos extras do agendamento. Linhas antigas
+  // ganham type='servico' e 0% — nada se perde.
+  const _svcCols = db.prepare("SELECT name FROM pragma_table_info('services')").all().map((r) => r.name);
+  if (!_svcCols.includes('type')) {
+    db.exec("ALTER TABLE services ADD COLUMN type TEXT NOT NULL DEFAULT 'servico'");
+  }
+  if (!_svcCols.includes('commission_pct')) {
+    db.exec('ALTER TABLE services ADD COLUMN commission_pct REAL NOT NULL DEFAULT 0');
+  }
+  const _itemCols = db.prepare("SELECT name FROM pragma_table_info('appointment_items')").all().map((r) => r.name);
+  if (!_itemCols.includes('commission_pct')) {
+    db.exec('ALTER TABLE appointment_items ADD COLUMN commission_pct REAL NOT NULL DEFAULT 0');
   }
 
   return {
@@ -424,7 +463,7 @@ const DEFAULT_SERVICES = [
 async function seedAccount(accountId) {
   for (const s of DEFAULT_SERVICES) {
     await db.prepare(
-      'INSERT INTO services (account_id, name, price, duration_min) VALUES (?, ?, ?, ?)'
+      "INSERT INTO services (account_id, name, price, duration_min, type, commission_pct) VALUES (?, ?, ?, ?, 'servico', 0)"
     ).run(accountId, s.name, s.price, s.duration_min);
   }
 }

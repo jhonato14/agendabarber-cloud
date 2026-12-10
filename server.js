@@ -226,11 +226,13 @@ app.put('/api/auth/password', ah(auth), ah(async (req, res) => {
 // O cliente agenda um serviço só; no atendimento, o barbeiro pode
 // adicionar serviços ou produtos extras (ex.: o cliente agendou o
 // corte e levou uma pomada). O total do atendimento é o preço do
-// serviço base + a soma dos extras; a comissão do barbeiro é só sobre
-// serviços (serviço base + extras de serviço) — produto vendido não
-// entra na comissão. Os totais vão junto de cada agendamento no
-// /api/data, para o painel não precisar calcular nada sozinho.
-async function attachItems(accountId, appointments, barberId) {
+// serviço base + a soma dos extras; a comissão do barbeiro é
+// (serviços × % do barbeiro) + a comissão de cada produto vendido
+// (preço × qtd × % do produto). Serviço extra não tem comissão
+// própria — usa a % do barbeiro. Os totais e a comissão vão junto de
+// cada agendamento no /api/data, para o painel não precisar calcular
+// nada sozinho (o painel só recalcula como fallback de segurança).
+async function attachItems(accountId, appointments, barberId, barberCommissions = {}) {
   const rows = barberId
     ? await db.prepare(`SELECT ai.* FROM appointment_items ai JOIN appointments a ON a.id = ai.appointment_id
         WHERE a.account_id = ? AND a.barber_id = ? ORDER BY ai.id`).all(accountId, barberId)
@@ -242,10 +244,18 @@ async function attachItems(accountId, appointments, barberId) {
     a.items = items;
     const svc = items.filter((i) => i.type === 'servico').reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0);
     const prod = items.filter((i) => i.type === 'produto').reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0);
+    // Comissão dos produtos: cada produto paga a sua própria % sobre
+    // o valor vendido (preço × qtd). Item antigo, sem a coluna, vale 0%.
+    const prodComm = items.filter((i) => i.type === 'produto')
+      .reduce((s, i) => s + Number(i.price) * Number(i.quantity) * (Number(i.commission_pct) || 0) / 100, 0);
     const base = Number(a.service_price) || 0;
     a.service_total = base + svc;
     a.product_total = prod;
     a.total = base + svc + prod;
+    a.product_commission = Math.round(prodComm * 100) / 100;
+    // Sem barbeiro no agendamento não há comissão para ninguém.
+    const pct = a.barber_id ? (Number(barberCommissions[a.barber_id]) || 0) : 0;
+    a.commission = Math.round(((base + svc) * pct / 100 + prodComm) * 100) / 100;
   }
   return appointments;
 }
@@ -288,19 +298,24 @@ app.get('/api/data', ah(auth), ah(async (req, res) => {
       services: [],
       barbers: [req.barber],
       clients: [],
-      appointments: await attachItems(id, await appts('AND a.barber_id = ?', [req.barber.id]), req.barber.id),
+      appointments: await attachItems(id, await appts('AND a.barber_id = ?', [req.barber.id]), req.barber.id, { [req.barber.id]: Number(req.barber.commission) || 0 }),
       transactions: [],
     });
   }
+  const barbers = await db.prepare(`SELECT b.*, bl.login AS access_login FROM barbers b
+      LEFT JOIN barber_logins bl ON bl.barber_id = b.id
+      WHERE b.account_id = ? ORDER BY b.name`).all(id);
+  // % de comissão de cada barbeiro, para o cálculo da comissão de
+  // cada agendamento (serviços × % do barbeiro + comissão dos produtos).
+  const barberCommissions = {};
+  for (const b of barbers) barberCommissions[b.id] = Number(b.commission) || 0;
   res.json({
     account: req.account,
     services: await q('SELECT * FROM services WHERE account_id = ? ORDER BY name'),
     // access_login: e-mail/celular do acesso exclusivo do barbeiro (null = sem acesso).
-    barbers: await db.prepare(`SELECT b.*, bl.login AS access_login FROM barbers b
-      LEFT JOIN barber_logins bl ON bl.barber_id = b.id
-      WHERE b.account_id = ? ORDER BY b.name`).all(id),
+    barbers,
     clients: await q('SELECT * FROM clients WHERE account_id = ? ORDER BY name'),
-    appointments: await attachItems(id, await appts('', []), null),
+    appointments: await attachItems(id, await appts('', []), null, barberCommissions),
     transactions: await q('SELECT * FROM transactions WHERE account_id = ? ORDER BY date DESC, id DESC'),
   });
 }));
@@ -328,7 +343,60 @@ function crud(table, fields) {
     },
   };
 }
-const servicesApi = crud('services', ['name', 'price', 'duration_min', 'active']);
+// Serviços e produtos da tabela de preços. O tipo separa o que é
+// agendável (serviço: corte, barba…) do que só é vendido no
+// atendimento (produto: pomada, shampoo…) — produto não aparece
+// para o cliente agendar. Produto tem comissão própria em % (o
+// barbeiro ganha sobre a venda); serviço não tem comissão própria —
+// a comissão do serviço é a % do barbeiro, então qualquer valor
+// enviado para serviço é ignorado e guardado como 0. O PUT mescla
+// com o que já existe, então dá para atualizar só a comissão sem
+// apagar os outros campos.
+function validateService(body, existing) {
+  const merged = { ...(existing || {}), ...(body || {}) };
+  const name = String(merged.name || '').trim();
+  if (!name) return { error: 'Informe o nome.' };
+  const price = Number(merged.price);
+  if (!Number.isFinite(price) || price < 0) return { error: 'Preço inválido.' };
+  const duration = Number(merged.duration_min);
+  if (!Number.isInteger(duration) || duration < 0) return { error: 'Duração inválida.' };
+  if (body.type !== undefined && !['servico', 'produto'].includes(body.type)) {
+    return { error: 'Tipo inválido: escolha serviço ou produto.' };
+  }
+  const type = merged.type === 'produto' ? 'produto' : 'servico';
+  let cp = merged.commission_pct === undefined || merged.commission_pct === null || merged.commission_pct === '' ? 0 : Number(merged.commission_pct);
+  if (!Number.isFinite(cp) || cp < 0 || cp > 100) return { error: 'Comissão inválida (0 a 100%).' };
+  if (type === 'servico') cp = 0;
+  const active = merged.active === undefined || merged.active === null ? 1 : (merged.active ? 1 : 0);
+  return { ok: true, values: { name, price, duration_min: duration, type, commission_pct: cp, active } };
+}
+const servicesApi = {
+  create: async (req, res) => {
+    const v = validateService(req.body || {});
+    if (v.error) return res.status(400).json({ error: v.error });
+    const { name, price, duration_min, type, commission_pct, active } = v.values;
+    const info = await db.prepare(
+      'INSERT INTO services (account_id, name, price, duration_min, type, commission_pct, active) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(req.account.id, name, price, duration_min, type, commission_pct, active);
+    res.status(201).json({ ok: true, id: info.lastInsertRowid });
+  },
+  update: async (req, res) => {
+    const existing = await db.prepare('SELECT * FROM services WHERE id = ? AND account_id = ?').get(req.params.id, req.account.id);
+    if (!existing) return res.status(404).json({ error: 'Não encontrado.' });
+    const v = validateService(req.body || {}, existing);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const { name, price, duration_min, type, commission_pct, active } = v.values;
+    await db.prepare(
+      'UPDATE services SET name = ?, price = ?, duration_min = ?, type = ?, commission_pct = ?, active = ? WHERE id = ? AND account_id = ?'
+    ).run(name, price, duration_min, type, commission_pct, active, req.params.id, req.account.id);
+    res.json({ ok: true });
+  },
+  remove: async (req, res) => {
+    const info = await db.prepare('DELETE FROM services WHERE id = ? AND account_id = ?').run(req.params.id, req.account.id);
+    if (!info.changes) return res.status(404).json({ error: 'Não encontrado.' });
+    res.json({ ok: true });
+  },
+};
 const barbersApi = crud('barbers', ['name', 'commission', 'active']);
 const clientsApi = crud('clients', ['name', 'phone']);
 const transactionsApi = crud('transactions', ['type', 'description', 'amount', 'date', 'category']);
@@ -515,16 +583,23 @@ app.delete('/api/appointments/:id', ah(auth), requireOwner, ah(async (req, res) 
 app.post('/api/appointments/:id/items', ah(auth), ah(async (req, res) => {
   const appt = await loadApptForItems(req, res);
   if (!appt) return;
-  const { type, name, price, quantity } = req.body || {};
+  const { type, name, price, quantity, commission_pct } = req.body || {};
   if (!['servico', 'produto'].includes(type)) return res.status(400).json({ error: 'Tipo inválido: escolha serviço ou produto.' });
   if (!name || !String(name).trim()) return res.status(400).json({ error: 'Informe o nome do item.' });
   const p = Number(price);
   if (!Number.isFinite(p) || p < 0) return res.status(400).json({ error: 'Preço inválido.' });
   const q = Number(quantity);
   if (!Number.isInteger(q) || q < 1) return res.status(400).json({ error: 'Quantidade inválida.' });
+  // Comissão do produto em % (0 a 100): produto da tabela já traz a %
+  // cadastrada e pode ser ajustada na hora da venda; produto avulso
+  // começa em 0%. Serviço extra não tem comissão própria — usa a %
+  // do barbeiro, então qualquer valor enviado é ignorado (0).
+  let cp = commission_pct === undefined || commission_pct === null || commission_pct === '' ? 0 : Number(commission_pct);
+  if (!Number.isFinite(cp) || cp < 0 || cp > 100) return res.status(400).json({ error: 'Comissão inválida (0 a 100%).' });
+  if (type === 'servico') cp = 0;
   const info = await db.prepare(
-    'INSERT INTO appointment_items (account_id, appointment_id, type, name, price, quantity) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(req.account.id, appt.id, type, String(name).trim(), p, q);
+    'INSERT INTO appointment_items (account_id, appointment_id, type, name, price, quantity, commission_pct) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(req.account.id, appt.id, type, String(name).trim(), p, q, cp);
   res.status(201).json({ ok: true, id: info.lastInsertRowid });
 }));
 
@@ -556,7 +631,9 @@ app.get('/api/public/:slug', ah(async (req, res) => {
   if (!account) return res.status(404).json({ error: 'Barbearia não encontrada.' });
   res.json({
     name: account.name, slug: account.slug, whatsapp: account.whatsapp, logo: account.logo,
-    services: await db.prepare('SELECT id, name, price, duration_min FROM services WHERE account_id = ? AND active = 1 ORDER BY name').all(account.id),
+    // Só serviços são agendáveis: produto da tabela de preços não
+    // aparece para o cliente agendar (só é vendido no atendimento).
+    services: await db.prepare(`SELECT id, name, price, duration_min FROM services WHERE account_id = ? AND active = 1 AND COALESCE(type, 'servico') = 'servico' ORDER BY name`).all(account.id),
     barbers: await db.prepare('SELECT id, name, photo FROM barbers WHERE account_id = ? AND active = 1 ORDER BY name').all(account.id),
   });
 }));

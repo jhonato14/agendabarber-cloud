@@ -169,8 +169,10 @@ async function runTests(base) {
 
   // ---------- 4b. Itens extras do agendamento ----------
   // O cliente agenda um serviço só; no atendimento, o barbeiro adiciona
-  // serviços ou produtos extras. Total = base + extras; comissão só
-  // sobre serviços (produto não entra).
+  // serviços ou produtos extras. Total = base + extras; comissão =
+  // (serviços × % do barbeiro) + comissão de cada produto. O produto
+  // adicionado aqui não informa comissão, então vale 0% — por isso a
+  // comissão calculada abaixo usa só os serviços.
   r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'servico', name: 'Pigmentação', price: 20, quantity: 1 }, ownerCookie);
   check('dono adiciona serviço extra -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
   const itemSvcId = r.data && r.data.id;
@@ -184,7 +186,7 @@ async function runTests(base) {
   check('total = 40 + 20 + 30x2 = 120', aJoao && Number(aJoao.total) === 120, JSON.stringify(aJoao && aJoao.total));
   check('total de serviços = 40 + 20 = 60', aJoao && Number(aJoao.service_total) === 60, JSON.stringify(aJoao && aJoao.service_total));
   check('total de produtos = 30x2 = 60', aJoao && Number(aJoao.product_total) === 60, JSON.stringify(aJoao && aJoao.product_total));
-  check('comissão do João: 60 x 40% = 24 (produto fora)', aJoao && Number(aJoao.service_total) * Number(joao.commission) / 100 === 24, JSON.stringify(aJoao && aJoao.service_total));
+  check('comissão do João: 60 x 40% = 24 (produto com 0%)', aJoao && Number(aJoao.service_total) * Number(joao.commission) / 100 === 24, JSON.stringify(aJoao && aJoao.service_total));
 
   r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'servico', name: 'Sobrancelha', price: 15, quantity: 1 }, barberCookie);
   check('barbeiro adiciona item no próprio agendamento -> 201', r.status === 201, `status ${r.status}`);
@@ -233,6 +235,103 @@ async function runTests(base) {
   check('adicionar item em agendamento cancelado -> 409', r.status === 409, `status ${r.status}`);
   r = await api(base, 'DELETE', `/api/appointments/${apptCancelId}/items/${itemSvcId}`, undefined, ownerCookie);
   check('remover item em agendamento cancelado -> 409', r.status === 409, `status ${r.status}`);
+
+  // ---------- 4c. Produtos com comissão própria ----------
+  // Produto na tabela de preços tem comissão em %; ao adicionar o
+  // produto no atendimento, a % vem da tabela mas pode ser ajustada
+  // na hora da venda; produto avulso começa em 0%. Comissão do
+  // barbeiro = (serviços × % dele) + soma da comissão de cada produto.
+  // Estado do agendamento do João ao entrar aqui (fim da 4b): base
+  // Degradê R$ 40 + Pigmentação R$ 20 + Sobrancelha R$ 15 = serviços
+  // R$ 75, produtos R$ 0, total R$ 75.
+  r = await api(base, 'POST', '/api/services', { name: 'Pomada modeladora', price: 30, type: 'produto', commission_pct: 10, duration_min: 0 }, ownerCookie);
+  check('criar produto Pomada com 10% de comissão -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const pomadaId = r.data && r.data.id;
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const pomada = r.data.services.find((s) => s.id === pomadaId);
+  check('produto aparece na tabela com tipo produto e 10%', pomada && pomada.type === 'produto' && Number(pomada.commission_pct) === 10, JSON.stringify(pomada));
+
+  r = await api(base, 'POST', '/api/services', { name: 'X', price: 1, type: 'invalido' }, ownerCookie);
+  check('tipo inválido na tabela -> 400', r.status === 400, `status ${r.status}`);
+  r = await api(base, 'POST', '/api/services', { name: 'Y', price: 1, type: 'produto', commission_pct: 101 }, ownerCookie);
+  check('comissão 101% na tabela -> 400', r.status === 400, `status ${r.status}`);
+  r = await api(base, 'POST', '/api/services', { name: 'Z', price: 1, type: 'produto', commission_pct: -5 }, ownerCookie);
+  check('comissão negativa na tabela -> 400', r.status === 400, `status ${r.status}`);
+
+  // Serviço não tem comissão própria: qualquer valor enviado é ignorado.
+  r = await api(base, 'PUT', `/api/services/${degrade.id}`, { name: 'Degradê', price: 40, duration_min: 40, active: 1, type: 'servico', commission_pct: 50 }, ownerCookie);
+  check('editar serviço com comissão 50% -> 200 (valor ignorado)', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const degrade2 = r.data.services.find((s) => s.id === degrade.id);
+  check('serviço continua com comissão 0%', degrade2 && Number(degrade2.commission_pct) === 0, JSON.stringify(degrade2));
+
+  // Dono edita a comissão do produto na tabela (15%); barbeiro não pode.
+  r = await api(base, 'PUT', `/api/services/${pomadaId}`, { commission_pct: 15 }, ownerCookie);
+  check('dono muda comissão do produto para 15% -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const pomada15 = r.data.services.find((s) => s.id === pomadaId);
+  check('comissão do produto agora é 15%', pomada15 && Number(pomada15.commission_pct) === 15, JSON.stringify(pomada15));
+  r = await api(base, 'PUT', `/api/services/${pomadaId}`, { commission_pct: 20 }, barberCookie);
+  check('barbeiro editar comissão do produto -> 403', r.status === 403, `status ${r.status}`);
+
+  // Produto não é agendável: não aparece na página pública.
+  r = await api(base, 'GET', `/api/public/${slugA}`);
+  check('página pública não lista o produto como agendável', r.status === 200 && !(r.data.services || []).some((s) => s.name === 'Pomada modeladora'), JSON.stringify(r.data && r.data.services && r.data.services.map((s) => s.name)));
+
+  // Produto da tabela: a comissão vem da tabela (15% agora).
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'produto', name: 'Pomada modeladora', price: 30, quantity: 2, commission_pct: 15 }, ownerCookie);
+  check('dono adiciona pomada (qtd 2, 15%) -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const aJoao3 = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('comissão do produto: 30x2 x 15% = 9', aJoao3 && Number(aJoao3.product_commission) === 9, JSON.stringify(aJoao3 && aJoao3.product_commission));
+  check('comissão total: 75 x 40% + 9 = 39', aJoao3 && Number(aJoao3.commission) === 39, JSON.stringify(aJoao3 && aJoao3.commission));
+  check('total agora é 75 + 60 = 135', aJoao3 && Number(aJoao3.total) === 135, JSON.stringify(aJoao3 && aJoao3.total));
+
+  // Ajuste na hora da venda: comissão diferente da tabela (20%).
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'produto', name: 'Pomada modeladora', price: 30, quantity: 1, commission_pct: 20 }, ownerCookie);
+  check('pomada com comissão ajustada para 20% -> 201', r.status === 201, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const aJoao4 = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('comissão total: 39 + 30 x 20% = 45', aJoao4 && Number(aJoao4.commission) === 45, JSON.stringify(aJoao4 && aJoao4.commission));
+
+  // Produto avulso com comissão.
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'produto', name: 'Shampoo avulso', price: 25, quantity: 1, commission_pct: 10 }, ownerCookie);
+  check('produto avulso com 10% -> 201', r.status === 201, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const aJoao5 = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('comissão total: 45 + 25 x 10% = 47.5', aJoao5 && Number(aJoao5.commission) === 47.5, JSON.stringify(aJoao5 && aJoao5.commission));
+  check('total: 135 + 30 + 25 = 190', aJoao5 && Number(aJoao5.total) === 190, JSON.stringify(aJoao5 && aJoao5.total));
+
+  // Serviço extra com comissão enviada: o servidor ignora (0%).
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'servico', name: 'Barba terapia', price: 25, quantity: 1, commission_pct: 50 }, ownerCookie);
+  check('serviço extra com comissão 50% -> 201 (valor ignorado)', r.status === 201, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const aJoao6 = r.data.appointments.find((a) => a.id === apptJoaoId);
+  const barbaTerapia = aJoao6 && aJoao6.items.find((i) => i.name === 'Barba terapia');
+  check('serviço extra fica com comissão 0%', barbaTerapia && Number(barbaTerapia.commission_pct) === 0, JSON.stringify(barbaTerapia));
+  check('comissão total: 100 x 40% + 17.5 = 57.5', aJoao6 && Number(aJoao6.commission) === 57.5, JSON.stringify(aJoao6 && aJoao6.commission));
+
+  // Itens antigos, sem comissão informada, valem 0%.
+  const oldItems = aJoao6 && aJoao6.items.filter((i) => ['Pigmentação', 'Sobrancelha'].includes(i.name));
+  check('itens antigos de serviço têm comissão 0%', oldItems && oldItems.length === 2 && oldItems.every((i) => Number(i.commission_pct) === 0), JSON.stringify(oldItems));
+
+  // Validação da comissão no item.
+  for (const [label, body] of [
+    ['comissão 101%', { type: 'produto', name: 'X', price: 10, quantity: 1, commission_pct: 101 }],
+    ['comissão negativa', { type: 'produto', name: 'X', price: 10, quantity: 1, commission_pct: -1 }],
+  ]) {
+    r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, body, ownerCookie);
+    check(`item com ${label} -> 400`, r.status === 400, `status ${r.status}`);
+  }
+
+  // Barbeiro adiciona produto com comissão no próprio agendamento e
+  // vê a comissão dele já com o produto incluído.
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'produto', name: 'Cera', price: 20, quantity: 1, commission_pct: 5 }, barberCookie);
+  check('barbeiro adiciona produto com 5% no próprio agendamento -> 201', r.status === 201, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, barberCookie);
+  const aJoaoBarber2 = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('barbeiro vê comissão 57.5 + 20 x 5% = 58.5', aJoaoBarber2 && Number(aJoaoBarber2.commission) === 58.5, JSON.stringify(aJoaoBarber2 && aJoaoBarber2.commission));
+  check('barbeiro vê o total 215 + 20 = 235', aJoaoBarber2 && Number(aJoaoBarber2.total) === 235, JSON.stringify(aJoaoBarber2 && aJoaoBarber2.total));
 
   // ---------- 5. Página pública: slots, reserva e cancelamento ----------
   r = await api(base, 'GET', `/api/public/${slugA}`);

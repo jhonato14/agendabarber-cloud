@@ -125,15 +125,17 @@
 
     <section id="sec-servicos" class="hidden">
       <div class="card">
-        <h2>Novo serviço</h2>
+        <h2>Novo serviço ou produto</h2>
         <form onsubmit="createService(event)" class="grid c3">
           <div><label>Nome</label><input id="sv-name" required></div>
           <div><label>Preço (R$)</label><input id="sv-price" type="number" step="0.01" min="0" required></div>
-          <div><label>Duração (min)</label><input id="sv-dur" type="number" min="5" step="5" value="30" required></div>
-          <div style="grid-column:1/-1"><button class="btn">Salvar serviço</button></div>
+          <div><label>Tipo</label><select id="sv-type" onchange="toggleServiceForm()"><option value="servico">Serviço (agendável)</option><option value="produto">Produto (vendido no atendimento)</option></select></div>
+          <div id="sv-dur-wrap"><label>Duração (min)</label><input id="sv-dur" type="number" min="5" step="5" value="30" required></div>
+          <div id="sv-comm-wrap" style="display:none"><label>Comissão do produto (%)</label><input id="sv-comm" type="number" min="0" max="100" step="1" value="0"><span class="muted">O barbeiro ganha essa % sobre cada venda do produto.</span></div>
+          <div style="grid-column:1/-1"><button class="btn">Salvar item</button></div>
         </form>
       </div>
-      <div class="card"><h2>Serviços</h2><div class="scrollwrap"><div id="services-list" class="scroller"></div><div class="swipe-hint">Arraste para o lado →</div></div></div>
+      <div class="card"><h2>Serviços e produtos</h2><div class="scrollwrap"><div id="services-list" class="scroller"></div><div class="swipe-hint">Arraste para o lado →</div></div></div>
     </section>
 
     <section id="sec-equipe" class="hidden">

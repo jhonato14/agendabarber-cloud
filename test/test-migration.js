@@ -34,6 +34,24 @@ CREATE TABLE barbers (
   name TEXT NOT NULL,
   commission REAL NOT NULL DEFAULT 40,
   active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE services (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  price REAL NOT NULL DEFAULT 0,
+  duration_min INTEGER NOT NULL DEFAULT 30,
+  active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE appointment_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER NOT NULL,
+  appointment_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  price REAL NOT NULL DEFAULT 0,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );`;
 
 const LEGACY_ACCOUNTS_PG = `
@@ -53,6 +71,24 @@ CREATE TABLE barbers (
   name TEXT NOT NULL,
   commission DOUBLE PRECISION NOT NULL DEFAULT 40,
   active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE services (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  duration_min INTEGER NOT NULL DEFAULT 30,
+  active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE appointment_items (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL,
+  appointment_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );`;
 
 async function testSqlite() {
@@ -64,6 +100,8 @@ async function testSqlite() {
   legacy.exec(LEGACY_ACCOUNTS_SQLITE);
   legacy.exec(`INSERT INTO accounts (name, slug, login, password_hash) VALUES ('Barbearia Antiga', 'barbearia-antiga', 'dono@antiga.com', 'hash')`);
   legacy.exec(`INSERT INTO barbers (account_id, name, commission, active) VALUES (1, 'João Antigo', 40, 1)`);
+  legacy.exec(`INSERT INTO services (account_id, name, price, duration_min, active) VALUES (1, 'Corte social', 35, 30, 1)`);
+  legacy.exec(`INSERT INTO appointment_items (account_id, appointment_id, type, name, price, quantity) VALUES (1, 1, 'produto', 'Pomada antiga', 30, 2)`);
   legacy.close();
 
   process.env.DB_PATH = DB_PATH;
@@ -77,6 +115,21 @@ async function testSqlite() {
     await dbModule.db.prepare('UPDATE barbers SET photo = ? WHERE id = ?').run('data:image/png;base64,AAA', rows[0].id);
     const again = await dbModule.db.prepare('SELECT photo FROM barbers WHERE id = ?').get(rows[0].id);
     return again && again.photo === 'data:image/png;base64,AAA';
+  })());
+  // Migração das colunas novas: serviço antigo vira 'servico' com 0%
+  // e item antigo vira 0% — nada se perde e dá para usar depois.
+  const svcs = await dbModule.db.prepare('SELECT * FROM services').all();
+  check('serviço antigo preservado', svcs.length === 1 && svcs[0].name === 'Corte social', JSON.stringify(svcs));
+  check('serviço antigo vira tipo servico com comissão 0%', svcs[0] && svcs[0].type === 'servico' && Number(svcs[0].commission_pct) === 0, JSON.stringify(svcs[0]));
+  const items = await dbModule.db.prepare('SELECT * FROM appointment_items').all();
+  check('item antigo preservado', items.length === 1 && items[0].name === 'Pomada antiga', JSON.stringify(items));
+  check('item antigo vira comissão 0%', items[0] && Number(items[0].commission_pct) === 0, JSON.stringify(items[0]));
+  check('dá para cadastrar produto com comissão depois da migração', await (async () => {
+    await dbModule.db.prepare("UPDATE services SET type = 'produto', commission_pct = ? WHERE id = ?").run(15, svcs[0].id);
+    await dbModule.db.prepare('UPDATE appointment_items SET commission_pct = ? WHERE id = ?').run(10, items[0].id);
+    const s2 = await dbModule.db.prepare('SELECT * FROM services WHERE id = ?').get(svcs[0].id);
+    const i2 = await dbModule.db.prepare('SELECT * FROM appointment_items WHERE id = ?').get(items[0].id);
+    return s2 && s2.type === 'produto' && Number(s2.commission_pct) === 15 && i2 && Number(i2.commission_pct) === 10;
   })());
   await dbModule.closeDb();
   try { fs.unlinkSync(DB_PATH); } catch { /* já removido */ }
@@ -92,10 +145,12 @@ async function testPgReal() {
   const { Pool } = require('pg');
   const pool = new Pool({ connectionString: url, ssl: false });
   try {
-    await pool.query('DROP TABLE IF EXISTS barbers CASCADE; DROP TABLE IF EXISTS accounts CASCADE');
+    await pool.query('DROP TABLE IF EXISTS appointment_items CASCADE; DROP TABLE IF EXISTS services CASCADE; DROP TABLE IF EXISTS barbers CASCADE; DROP TABLE IF EXISTS accounts CASCADE');
     await pool.query(LEGACY_ACCOUNTS_PG);
     await pool.query(`INSERT INTO accounts (name, slug, login, password_hash) VALUES ('Barbearia Antiga', 'barbearia-antiga', 'dono@antiga.com', 'hash')`);
     await pool.query(`INSERT INTO barbers (account_id, name, commission, active) VALUES (1, 'João Antigo', 40, 1)`);
+    await pool.query(`INSERT INTO services (account_id, name, price, duration_min, active) VALUES (1, 'Corte social', 35, 30, 1)`);
+    await pool.query(`INSERT INTO appointment_items (account_id, appointment_id, type, name, price, quantity) VALUES (1, 1, 'produto', 'Pomada antiga', 30, 2)`);
 
     const dbModule = require('../db');
     await dbModule.__setPoolForTests(pool);
@@ -106,6 +161,19 @@ async function testPgReal() {
       await dbModule.db.prepare('UPDATE barbers SET photo = ? WHERE id = ?').run('data:image/png;base64,AAA', rows[0].id);
       const again = await dbModule.db.prepare('SELECT photo FROM barbers WHERE id = ?').get(rows[0].id);
       return again && again.photo === 'data:image/png;base64,AAA';
+    })());
+    const svcs = await dbModule.db.prepare('SELECT * FROM services').all();
+    check('serviço antigo preservado', svcs.length === 1 && svcs[0].name === 'Corte social', JSON.stringify(svcs));
+    check('serviço antigo vira tipo servico com comissão 0%', svcs[0] && svcs[0].type === 'servico' && Number(svcs[0].commission_pct) === 0, JSON.stringify(svcs[0]));
+    const items = await dbModule.db.prepare('SELECT * FROM appointment_items').all();
+    check('item antigo preservado', items.length === 1 && items[0].name === 'Pomada antiga', JSON.stringify(items));
+    check('item antigo vira comissão 0%', items[0] && Number(items[0].commission_pct) === 0, JSON.stringify(items[0]));
+    check('dá para cadastrar produto com comissão depois da migração', await (async () => {
+      await dbModule.db.prepare("UPDATE services SET type = 'produto', commission_pct = ? WHERE id = ?").run(15, svcs[0].id);
+      await dbModule.db.prepare('UPDATE appointment_items SET commission_pct = ? WHERE id = ?').run(10, items[0].id);
+      const s2 = await dbModule.db.prepare('SELECT * FROM services WHERE id = ?').get(svcs[0].id);
+      const i2 = await dbModule.db.prepare('SELECT * FROM appointment_items WHERE id = ?').get(items[0].id);
+      return s2 && s2.type === 'produto' && Number(s2.commission_pct) === 15 && i2 && Number(i2.commission_pct) === 10;
     })());
     await dbModule.closeDb();
   } catch (err) {
