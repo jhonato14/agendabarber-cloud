@@ -85,14 +85,18 @@ aside{width:248px;background:var(--nav);color:#fff;padding:0 14px 18px;flex-shri
 aside .stripe{margin:0 -14px 16px}
 aside .brand{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.7rem;text-transform:uppercase;letter-spacing:.02em;margin-bottom:2px}
 aside .brand span{color:var(--gold-dark)}
-/* Assinatura da marca: "ojhonato" abaixo de AGENDA BARBER, em estilo de
-   assinatura manuscrita (fonte script), link para o Instagram. */
-.brand-sig{display:block;font-family:"Great Vibes",cursive;font-size:1.35rem;line-height:1.15;color:var(--gold);text-decoration:none;text-transform:none}
+/* Assinatura da marca: "Ojhonato" abaixo de AGENDA BARBER, em estilo de
+   assinatura manuscrita fina e fluida (Herr Von Muellerhoff, parecida com a
+   referência enviada: traço fino e contínuo, maiúscula alta, letras ligadas),
+   cor preta, link para o Instagram. Sobre fundo escuro (barra lateral e topo
+   mobile) a assinatura vai numa pílula clara para o preto continuar legível;
+   sobre fundo claro, preto direto. */
+.brand-sig{display:block;font-family:"Herr Von Muellerhoff",cursive;font-size:1.7rem;line-height:1.2;color:#000;text-decoration:none;text-transform:none}
 .brand-sig:hover{text-decoration:underline}
-aside .brand-sig,.mobilebrand .brand-sig{color:var(--gold-dark)}
+aside .brand-sig,.mobilebrand .brand-sig{display:inline-block;background:#fff;color:#000;border-radius:999px;padding:2px 14px 5px}
 .authcard .brand-sig{text-align:center;margin:2px 0 10px}
 aside .brand-sig{margin-bottom:14px}
-.mobilebrand .brand-sig{padding:0 16px 10px}
+.mobilebrand .brand-sig{margin:0 16px 10px}
 .brandfoot{text-align:center;margin-top:22px;font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.05rem;text-transform:uppercase;letter-spacing:.02em;color:var(--ink)}
 .brandfoot span{color:var(--gold)}
 .brandfoot .brand-sig{text-align:center;margin-top:2px}
