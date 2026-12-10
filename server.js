@@ -1,7 +1,9 @@
 // AgendaBarber na nuvem — servidor Express + Postgres (Neon) ou SQLite local.
-// Multi-tenant: cada conta é uma barbearia; todos os dados são
-// isolados por account_id. Cobrança (R$ 27/mês) NÃO está aqui:
-// a integração de pagamentos entra depois.
+// Assinatura (R$ 27/mês): teste grátis de 7 dias e depois bloqueio
+// até o pagamento. A liberação é manual (o admin estende paid_until
+// no painel "Assinaturas"); o link de pagamento é a variável
+// PAYMENT_URL (ainda sem valor — configurar no Render quando a
+// assinatura da Kiwify estiver criada).
 //
 // O banco é escolhido em db.js: Postgres quando DATABASE_URL está
 // definida, SQLite local sem ela. As chamadas ao banco são async
@@ -13,6 +15,48 @@ const { db, seedAccount, dbReady } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// ---------- Assinatura: teste grátis de 7 dias e depois cobrança ----------
+// Regra de acesso (aplicada no servidor): a conta usa o app se for
+// isenta, ou estiver no teste, ou estiver paga. Conta nova: teste de
+// 7 dias a partir da criação. O link de pagamento vem da variável
+// PAYMENT_URL; sem ela, a tela de bloqueio pede para falar com o
+// responsável (o pagamento ainda não está integrado — a liberação é
+// manual, pelo painel "Assinaturas" do admin).
+const TRIAL_DAYS = 7;
+const PRICE_MONTHLY = 27; // R$ 27/mês — aparece nas telas (não cobra aqui)
+const PAYMENT_URL = (process.env.PAYMENT_URL || '').trim();
+const trialEndsAt = (from = Date.now()) => new Date(from + TRIAL_DAYS * 24 * 3600 * 1000).toISOString();
+function subStatus(acc) {
+  if (!acc) return { status: 'bloqueado', blocked: true };
+  if (acc.is_exempt) return { status: 'isento', blocked: false };
+  const now = Date.now();
+  if (acc.paid_until && new Date(acc.paid_until).getTime() > now) {
+    return { status: 'pago', blocked: false, paid_until: acc.paid_until };
+  }
+  if (acc.trial_ends_at && new Date(acc.trial_ends_at).getTime() > now) {
+    const days_left = Math.ceil((new Date(acc.trial_ends_at).getTime() - now) / (24 * 3600 * 1000));
+    return { status: 'teste', blocked: false, trial_ends_at: acc.trial_ends_at, days_left };
+  }
+  return { status: 'bloqueado', blocked: true, trial_ends_at: acc.trial_ends_at || null, paid_until: acc.paid_until || null };
+}
+// Migração das contas antigas (sem trial_ends_at): a conta mais
+// antiga é a do dono (Régua Máxima) — vira isenta e admin; as demais
+// ganham 7 dias de carência a partir de agora, para ninguém ser
+// bloqueado de surpresa. Idempotente: só toca quem ainda não tem teste.
+async function migrateLegacySubscriptions() {
+  const legacy = await db.prepare('SELECT id FROM accounts WHERE trial_ends_at IS NULL ORDER BY id ASC').all();
+  if (!legacy.length) return;
+  const grace = trialEndsAt();
+  for (let i = 0; i < legacy.length; i++) {
+    if (i === 0) {
+      await db.prepare('UPDATE accounts SET trial_ends_at = ?, is_exempt = 1, is_admin = 1 WHERE id = ?').run(grace, legacy[i].id);
+    } else {
+      await db.prepare('UPDATE accounts SET trial_ends_at = ? WHERE id = ?').run(grace, legacy[i].id);
+    }
+  }
+  console.log(`[assinatura] migração: ${legacy.length} conta(s) antiga(s) — a mais antiga virou isenta/admin, as demais ganharam 7 dias de carência.`);
+}
 
 app.use(express.json({ limit: '10mb' })); // folga para envio de logomarca (o cliente já reduz a imagem antes de enviar)
 app.use(express.static(path.join(__dirname, 'public')));
@@ -88,7 +132,7 @@ async function auth(req, res, next) {
     if (sess) await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
   }
-  const account = await db.prepare('SELECT id, name, slug, login, whatsapp, logo FROM accounts WHERE id = ?').get(sess.account_id);
+  const account = await db.prepare('SELECT id, name, slug, login, whatsapp, logo, trial_ends_at, paid_until, is_exempt, is_admin FROM accounts WHERE id = ?').get(sess.account_id);
   if (!account) return res.status(401).json({ error: 'Conta não encontrada.' });
   req.account = account;
   req.sessionToken = token;
@@ -108,6 +152,27 @@ async function auth(req, res, next) {
 // Dono da barbearia apenas: barbeiro recebe 403 em todo o resto.
 function requireOwner(req, res, next) {
   if (req.role !== 'owner') return res.status(403).json({ error: 'Acesso restrito ao dono da barbearia.' });
+  next();
+}
+// Assinatura ativa: conta isenta, em teste ou paga. Conta bloqueada
+// recebe 403 em todas as rotas do painel — o bloqueio é no servidor,
+// não só na tela. Exceções: /api/auth/* (login, me, logout e senha —
+// o dono precisa entrar para ver a tela de bloqueio e assinar) e
+// /api/admin/* (o admin precisa entrar para liberar contas).
+function requireActive(req, res, next) {
+  if (subStatus(req.account).blocked) {
+    return res.status(403).json({ error: 'Seu teste grátis acabou. Assine por R$ 27/mês para continuar usando o app.', blocked: true });
+  }
+  next();
+}
+// Painel: sessão + assinatura ativa.
+const authed = [ah(auth), requireActive];
+// Admin (só o dono da conta isenta/admin): gerencia as assinaturas
+// de todas as contas. Não passa pelo requireActive — o admin precisa
+// conseguir entrar para liberar uma conta, inclusive a própria.
+function requireAdmin(req, res, next) {
+  if (req.role !== 'owner') return res.status(403).json({ error: 'Acesso restrito ao dono da barbearia.' });
+  if (!req.account.is_admin) return res.status(403).json({ error: 'Acesso restrito ao administrador.' });
   next();
 }
 function setSessionCookie(res, token) {
@@ -150,8 +215,8 @@ app.post('/api/auth/signup', ah(async (req, res) => {
   }
   const slug = await uniqueSlug(name);
   const info = await db.prepare(
-    'INSERT INTO accounts (name, slug, login, password_hash, whatsapp) VALUES (?, ?, ?, ?, ?)'
-  ).run(String(name).trim(), slug, norm, hashPassword(password), String(whatsapp || '').trim());
+    'INSERT INTO accounts (name, slug, login, password_hash, whatsapp, trial_ends_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(String(name).trim(), slug, norm, hashPassword(password), String(whatsapp || '').trim(), trialEndsAt());
   await seedAccount(info.lastInsertRowid);
   const token = await createSession(info.lastInsertRowid);
   setSessionCookie(res, token);
@@ -176,6 +241,14 @@ app.post('/api/auth/login', ah(async (req, res) => {
     if (!barber || !barber.active) {
       return res.status(401).json({ error: 'Acesso desativado. Fale com o dono da barbearia.' });
     }
+    // O barbeiro não entra se a conta da barbearia estiver bloqueada
+    // (teste vencido e sem pagamento): o acesso dele também fica
+    // bloqueado. O dono, por outro lado, entra normalmente para ver a
+    // tela de bloqueio e assinar.
+    const accSub = await db.prepare('SELECT trial_ends_at, paid_until, is_exempt FROM accounts WHERE id = ?').get(bl.account_id);
+    if (subStatus(accSub).blocked) {
+      return res.status(403).json({ error: 'O teste grátis desta barbearia acabou. Fale com o dono da barbearia para liberar o acesso.', blocked: true });
+    }
     const token = await createSession(bl.account_id, 'barber', bl.barber_id);
     setSessionCookie(res, token);
     const acc = await db.prepare('SELECT slug FROM accounts WHERE id = ?').get(bl.account_id);
@@ -191,15 +264,22 @@ app.post('/api/auth/logout', ah(auth), ah(async (req, res) => {
 }));
 
 app.get('/api/auth/me', ah(auth), (req, res) => {
+  // O painel precisa do status da assinatura: é aqui que ele sabe se
+  // mostra o painel, o aviso de teste ou a tela de bloqueio — e o
+  // link de pagamento (PAYMENT_URL), se estiver configurado.
+  const subscription = subStatus(req.account);
+  const payment_url = PAYMENT_URL || null;
   if (req.role === 'barber') {
     // O barbeiro não vê o login, o WhatsApp nem a logomarca da conta.
     return res.json({
       role: 'barber',
       account: { id: req.account.id, name: req.account.name, slug: req.account.slug },
       barber: req.barber,
+      subscription,
+      payment_url,
     });
   }
-  res.json({ role: 'owner', account: req.account });
+  res.json({ role: 'owner', account: req.account, subscription, payment_url });
 });
 
 app.put('/api/auth/password', ah(auth), ah(async (req, res) => {
@@ -281,7 +361,7 @@ async function loadApptForItems(req, res) {
 // Tudo filtrado por account_id: uma conta nunca vê dados de outra.
 // O barbeiro vê SÓ os próprios agendamentos e o próprio cadastro —
 // nada de clientes, serviços, caixa, transações ou outros barbeiros.
-app.get('/api/data', ah(auth), ah(async (req, res) => {
+app.get('/api/data', ...authed, ah(async (req, res) => {
   // Nunca servir de cache: a agenda tem que refletir o banco agora.
   res.set('Cache-Control', 'no-store');
   const id = req.account.id;
@@ -401,23 +481,23 @@ const barbersApi = crud('barbers', ['name', 'commission', 'active']);
 const clientsApi = crud('clients', ['name', 'phone']);
 const transactionsApi = crud('transactions', ['type', 'description', 'amount', 'date', 'category']);
 
-app.post('/api/services', ah(auth), requireOwner, ah(servicesApi.create));
-app.put('/api/services/:id', ah(auth), requireOwner, ah(servicesApi.update));
-app.delete('/api/services/:id', ah(auth), requireOwner, ah(servicesApi.remove));
-app.post('/api/barbers', ah(auth), requireOwner, ah(barbersApi.create));
-app.put('/api/barbers/:id', ah(auth), requireOwner, ah(barbersApi.update));
-app.post('/api/clients', ah(auth), requireOwner, ah(clientsApi.create));
-app.put('/api/clients/:id', ah(auth), requireOwner, ah(clientsApi.update));
-app.delete('/api/clients/:id', ah(auth), requireOwner, ah(clientsApi.remove));
-app.post('/api/transactions', ah(auth), requireOwner, ah(transactionsApi.create));
-app.put('/api/transactions/:id', ah(auth), requireOwner, ah(transactionsApi.update));
-app.delete('/api/transactions/:id', ah(auth), requireOwner, ah(transactionsApi.remove));
+app.post('/api/services', ...authed, requireOwner, ah(servicesApi.create));
+app.put('/api/services/:id', ...authed, requireOwner, ah(servicesApi.update));
+app.delete('/api/services/:id', ...authed, requireOwner, ah(servicesApi.remove));
+app.post('/api/barbers', ...authed, requireOwner, ah(barbersApi.create));
+app.put('/api/barbers/:id', ...authed, requireOwner, ah(barbersApi.update));
+app.post('/api/clients', ...authed, requireOwner, ah(clientsApi.create));
+app.put('/api/clients/:id', ...authed, requireOwner, ah(clientsApi.update));
+app.delete('/api/clients/:id', ...authed, requireOwner, ah(clientsApi.remove));
+app.post('/api/transactions', ...authed, requireOwner, ah(transactionsApi.create));
+app.put('/api/transactions/:id', ...authed, requireOwner, ah(transactionsApi.update));
+app.delete('/api/transactions/:id', ...authed, requireOwner, ah(transactionsApi.remove));
 
 // Excluir barbeiro: o acesso dele é removido primeiro (login e sessões),
 // então ele já não entra mais mesmo que a exclusão do cadastro trave.
 // O cadastro só é excluído se não houver agendamentos vinculados a ele
 // (a chave estrangeira impede apagar e perder o histórico).
-app.delete('/api/barbers/:id', ah(auth), requireOwner, ah(async (req, res) => {
+app.delete('/api/barbers/:id', ...authed, requireOwner, ah(async (req, res) => {
   const barber = await db.prepare('SELECT id FROM barbers WHERE id = ? AND account_id = ?').get(req.params.id, req.account.id);
   if (!barber) return res.status(404).json({ error: 'Não encontrado.' });
   await db.prepare('DELETE FROM barber_logins WHERE barber_id = ? AND account_id = ?').run(barber.id, req.account.id);
@@ -437,7 +517,7 @@ app.delete('/api/barbers/:id', ah(auth), requireOwner, ah(async (req, res) => {
 // Login único em todo o sistema: não pode repetir o login de outra
 // conta de barbearia nem o acesso de outro barbeiro. Senha com hash
 // scrypt, igual à da conta — nunca em texto.
-app.post('/api/barbers/:id/login', ah(auth), requireOwner, ah(async (req, res) => {
+app.post('/api/barbers/:id/login', ...authed, requireOwner, ah(async (req, res) => {
   const { login, password } = req.body || {};
   if (!isValidLogin(login)) return res.status(400).json({ error: 'Informe um e-mail válido ou um celular com DDD.' });
   if (!password || password.length < 6) return res.status(400).json({ error: 'A senha precisa ter pelo menos 6 caracteres.' });
@@ -458,7 +538,7 @@ app.post('/api/barbers/:id/login', ah(auth), requireOwner, ah(async (req, res) =
   res.status(201).json({ ok: true });
 }));
 
-app.put('/api/barbers/:id/login', ah(auth), requireOwner, ah(async (req, res) => {
+app.put('/api/barbers/:id/login', ...authed, requireOwner, ah(async (req, res) => {
   const { password } = req.body || {};
   if (!password || password.length < 6) return res.status(400).json({ error: 'A nova senha precisa ter pelo menos 6 caracteres.' });
   const bl = await db.prepare(`SELECT bl.id FROM barber_logins bl JOIN barbers b ON b.id = bl.barber_id
@@ -468,7 +548,7 @@ app.put('/api/barbers/:id/login', ah(auth), requireOwner, ah(async (req, res) =>
   res.json({ ok: true });
 }));
 
-app.delete('/api/barbers/:id/login', ah(auth), requireOwner, ah(async (req, res) => {
+app.delete('/api/barbers/:id/login', ...authed, requireOwner, ah(async (req, res) => {
   const bl = await db.prepare(`SELECT bl.id, bl.barber_id FROM barber_logins bl JOIN barbers b ON b.id = bl.barber_id
     WHERE bl.barber_id = ? AND bl.account_id = ?`).get(req.params.id, req.account.id);
   if (!bl) return res.status(404).json({ error: 'Esse barbeiro não tem acesso.' });
@@ -483,7 +563,7 @@ app.delete('/api/barbers/:id/login', ah(auth), requireOwner, ah(async (req, res)
 // Barbeiro sem foto fica com '' e o app mostra as iniciais do nome.
 // Enviar '' remove a foto. Só o dono pode trocar — o barbeiro logado
 // recebe 403 (requireOwner), nem a própria foto ele troca.
-app.put('/api/barbers/:id/photo', ah(auth), requireOwner, ah(async (req, res) => {
+app.put('/api/barbers/:id/photo', ...authed, requireOwner, ah(async (req, res) => {
   const { photo } = req.body || {};
   if (photo === undefined) return res.status(400).json({ error: 'Informe a foto.' });
   if (photo && (typeof photo !== 'string' || !photo.startsWith('data:image/'))) {
@@ -532,7 +612,7 @@ async function resolveClient(accountId, body) {
   return { id: info.lastInsertRowid };
 }
 
-app.post('/api/appointments', ah(auth), requireOwner, ah(async (req, res) => {
+app.post('/api/appointments', ...authed, requireOwner, ah(async (req, res) => {
   const { service_id, barber_id, date, time, status, notes } = req.body || {};
   if (!service_id || !date || !time) return res.status(400).json({ error: 'Serviço, data e hora são obrigatórios.' });
   const resolved = await resolveClient(req.account.id, req.body || {});
@@ -558,7 +638,7 @@ app.post('/api/appointments', ah(auth), requireOwner, ah(async (req, res) => {
   res.status(201).json({ ok: true, id: info.lastInsertRowid, client_id });
 }));
 
-app.put('/api/appointments/:id/status', ah(auth), ah(async (req, res) => {
+app.put('/api/appointments/:id/status', ...authed, ah(async (req, res) => {
   const { status } = req.body || {};
   const valid = ['agendado', 'confirmado', 'concluído', 'faltou', 'cancelado'];
   if (!valid.includes(status)) return res.status(400).json({ error: 'Status inválido.' });
@@ -574,13 +654,13 @@ app.put('/api/appointments/:id/status', ah(auth), ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.delete('/api/appointments/:id', ah(auth), requireOwner, ah(async (req, res) => {
+app.delete('/api/appointments/:id', ...authed, requireOwner, ah(async (req, res) => {
   const info = await db.prepare('DELETE FROM appointments WHERE id = ? AND account_id = ?').run(req.params.id, req.account.id);
   if (!info.changes) return res.status(404).json({ error: 'Agendamento não encontrado.' });
   res.json({ ok: true });
 }));
 
-app.post('/api/appointments/:id/items', ah(auth), ah(async (req, res) => {
+app.post('/api/appointments/:id/items', ...authed, ah(async (req, res) => {
   const appt = await loadApptForItems(req, res);
   if (!appt) return;
   const { type, name, price, quantity, commission_pct } = req.body || {};
@@ -603,7 +683,7 @@ app.post('/api/appointments/:id/items', ah(auth), ah(async (req, res) => {
   res.status(201).json({ ok: true, id: info.lastInsertRowid });
 }));
 
-app.delete('/api/appointments/:id/items/:itemId', ah(auth), ah(async (req, res) => {
+app.delete('/api/appointments/:id/items/:itemId', ...authed, ah(async (req, res) => {
   const appt = await loadApptForItems(req, res);
   if (!appt) return;
   const info = await db.prepare('DELETE FROM appointment_items WHERE id = ? AND appointment_id = ? AND account_id = ?').run(req.params.itemId, appt.id, req.account.id);
@@ -612,7 +692,7 @@ app.delete('/api/appointments/:id/items/:itemId', ah(auth), ah(async (req, res) 
 }));
 
 // Ajustes da barbearia (nome, WhatsApp, logomarca em base64)
-app.put('/api/settings', ah(auth), requireOwner, ah(async (req, res) => {
+app.put('/api/settings', ...authed, requireOwner, ah(async (req, res) => {
   const { name, whatsapp, logo } = req.body || {};
   if (name !== undefined && !String(name).trim()) return res.status(400).json({ error: 'Informe o nome da barbearia.' });
   if (logo !== undefined && logo && logo.length > 2_000_000) return res.status(400).json({ error: 'A logomarca é muito grande (máx. ~1,5 MB).' });
@@ -625,12 +705,53 @@ app.put('/api/settings', ah(auth), requireOwner, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ============================== ASSINATURAS (só o admin) ==============================
+// Lista todas as contas com o status da assinatura; o admin libera
+// quem pagou (estende paid_until) ou marca uma conta como isenta.
+// Não passam pelo requireActive: o admin precisa entrar para liberar
+// contas, inclusive se a própria conta estivesse bloqueada.
+app.get('/api/admin/accounts', ah(auth), requireAdmin, ah(async (req, res) => {
+  const rows = await db.prepare('SELECT id, name, slug, login, whatsapp, trial_ends_at, paid_until, is_exempt, is_admin, created_at FROM accounts ORDER BY id').all();
+  res.json({ accounts: rows.map((a) => ({ ...a, subscription: subStatus(a) })) });
+}));
+
+app.post('/api/admin/accounts/:id/extend', ah(auth), requireAdmin, ah(async (req, res) => {
+  // Sem "days" no corpo, vale 30; 0 ou outro valor fora de 1–365 é erro.
+  const rawDays = (req.body || {}).days;
+  const days = rawDays === undefined || rawDays === null || rawDays === '' ? 30 : Number(rawDays);
+  if (!Number.isInteger(days) || days < 1 || days > 365) return res.status(400).json({ error: 'Dias inválidos (1 a 365).' });
+  const acc = await db.prepare('SELECT * FROM accounts WHERE id = ?').get(req.params.id);
+  if (!acc) return res.status(404).json({ error: 'Conta não encontrada.' });
+  // A partir de hoje ou do vencimento atual, o que for maior: quem
+  // renova antes do vencimento não perde os dias que já tinha.
+  const base = Math.max(Date.now(), acc.paid_until ? new Date(acc.paid_until).getTime() : 0);
+  const paidUntil = new Date(base + days * 24 * 3600 * 1000).toISOString();
+  await db.prepare('UPDATE accounts SET paid_until = ? WHERE id = ?').run(paidUntil, acc.id);
+  res.json({ ok: true, paid_until: paidUntil });
+}));
+
+app.post('/api/admin/accounts/:id/exempt', ah(auth), requireAdmin, ah(async (req, res) => {
+  const { exempt } = req.body || {};
+  const acc = await db.prepare('SELECT * FROM accounts WHERE id = ?').get(req.params.id);
+  if (!acc) return res.status(404).json({ error: 'Conta não encontrada.' });
+  // O admin não remove a própria isenção: sem ela, se o teste dele
+  // já venceu, ele se bloquearia e não conseguiria voltar atrás.
+  if (acc.id === req.account.id && !exempt) {
+    return res.status(400).json({ error: 'Você não pode remover a sua própria isenção.' });
+  }
+  await db.prepare('UPDATE accounts SET is_exempt = ? WHERE id = ?').run(exempt ? 1 : 0, acc.id);
+  res.json({ ok: true, is_exempt: !!exempt });
+}));
+
 // ============================== PÁGINA PÚBLICA /agendar/<slug> ==============================
 app.get('/api/public/:slug', ah(async (req, res) => {
-  const account = await db.prepare('SELECT id, name, slug, whatsapp, logo FROM accounts WHERE slug = ?').get(req.params.slug);
+  const account = await db.prepare('SELECT id, name, slug, whatsapp, logo, trial_ends_at, paid_until, is_exempt FROM accounts WHERE slug = ?').get(req.params.slug);
   if (!account) return res.status(404).json({ error: 'Barbearia não encontrada.' });
   res.json({
     name: account.name, slug: account.slug, whatsapp: account.whatsapp, logo: account.logo,
+    // Conta bloqueada (teste acabou e não pagou): a página mostra
+    // "Agendamentos indisponíveis no momento" em vez do formulário.
+    blocked: subStatus(account).blocked,
     // Só serviços são agendáveis: produto da tabela de preços não
     // aparece para o cliente agendar (só é vendido no atendimento).
     services: await db.prepare(`SELECT id, name, price, duration_min FROM services WHERE account_id = ? AND active = 1 AND COALESCE(type, 'servico') = 'servico' ORDER BY name`).all(account.id),
@@ -642,8 +763,9 @@ app.get('/api/public/:slug', ah(async (req, res) => {
 app.get('/api/public/:slug/slots', ah(async (req, res) => {
   const { date, barber_id } = req.query;
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Data inválida.' });
-  const account = await db.prepare('SELECT id FROM accounts WHERE slug = ?').get(req.params.slug);
+  const account = await db.prepare('SELECT id, trial_ends_at, paid_until, is_exempt FROM accounts WHERE slug = ?').get(req.params.slug);
   if (!account) return res.status(404).json({ error: 'Barbearia não encontrada.' });
+  if (subStatus(account).blocked) return res.status(403).json({ error: 'Agendamentos indisponíveis no momento.', blocked: true });
   const day = new Date(`${date}T12:00:00`);
   if (day.getDay() === 0) return res.json({ slots: [] }); // domingo: fechado
   const rows = await db.prepare(
@@ -672,8 +794,9 @@ app.get('/api/public/:slug/slots', ah(async (req, res) => {
 // Reserva do cliente: entra SÓ na agenda da barbearia do slug
 app.post('/api/public/:slug/book', ah(async (req, res) => {
   const { client_name, phone, service_id, barber_id, date, time } = req.body || {};
-  const account = await db.prepare('SELECT id, name, whatsapp FROM accounts WHERE slug = ?').get(req.params.slug);
+  const account = await db.prepare('SELECT id, name, whatsapp, trial_ends_at, paid_until, is_exempt FROM accounts WHERE slug = ?').get(req.params.slug);
   if (!account) return res.status(404).json({ error: 'Barbearia não encontrada.' });
+  if (subStatus(account).blocked) return res.status(403).json({ error: 'Agendamentos indisponíveis no momento.', blocked: true });
   if (!client_name || !String(client_name).trim()) return res.status(400).json({ error: 'Informe seu nome.' });
   const phoneDigits = String(phone || '').replace(/\D/g, '');
   if (phoneDigits.length < 10 || phoneDigits.length > 13) return res.status(400).json({ error: 'Informe um celular válido com DDD.' });
@@ -727,6 +850,9 @@ app.post('/api/public/:slug/book', ah(async (req, res) => {
 // A busca só devolve os próximos agendamentos (agendado/confirmado)
 // daquela barbearia, com o mínimo de campos. O cancelamento só vale
 // se o telefone conferir com o do cliente do agendamento.
+// Estas duas rotas NÃO são bloqueadas pela assinatura: mesmo com a
+// barbearia bloqueada, o cliente pode ver e desmarcar os horários
+// que já tinha marcado (só não agenda novos).
 app.get('/api/public/:slug/appointments', ah(async (req, res) => {
   const phoneDigits = String(req.query.phone || '').replace(/\D/g, '');
   if (phoneDigits.length < 10 || phoneDigits.length > 13) {
@@ -801,6 +927,9 @@ app.use((err, req, res, next) => {
 // servidor não sobe sozinho: o teste chama start().
 async function start() {
   await dbReady;
+  // Contas criadas antes da assinatura ganham a carência de 7 dias;
+  // a mais antiga (a do dono) vira isenta e admin.
+  await migrateLegacySubscriptions();
   const server = app.listen(PORT, () => {
     console.log(`AgendaBarber na nuvem rodando em http://localhost:${PORT}`);
   });
@@ -814,4 +943,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, start };
+module.exports = { app, start, migrateLegacySubscriptions };

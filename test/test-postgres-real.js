@@ -15,6 +15,12 @@ process.env.PORT = process.env.PORT || '3457';
 const dbModule = require('../db');
 
 (async () => {
+  await dbModule.dbReady;
+  // Contas pré-existentes para os testes de assinatura (antes do
+  // start(), para a migração marcar a mais antiga como isenta/admin).
+  const { seedSubscriptionAccounts } = require('./seed-subscription');
+  await seedSubscriptionAccounts(dbModule.db);
+
   const { start } = require('../server');
   const server = await start();
   const { runTests } = require('./suite');

@@ -9,9 +9,26 @@ const PORT = '3457';
 const DB_PATH = `/tmp/agendabarber-test-sqlite-${process.pid}.db`;
 
 (async () => {
+  // A DATABASE_URL é ignorada aqui de propósito: mesmo que o ambiente
+  // a tenha definida (ex.: npm test com Postgres real), este arquivo
+  // testa só o SQLite local — no processo do runner e no filho.
+  delete process.env.DATABASE_URL;
+  // Contas pré-existentes para os testes de assinatura: o banco é
+  // criado aqui (com o esquema do app) e o filho só o abre depois,
+  // para a migração do start() marcar a mais antiga como isenta/admin.
+  process.env.DB_PATH = DB_PATH;
+  delete require.cache[require.resolve('../db')];
+  const dbModule = require('../db');
+  await dbModule.dbReady;
+  const { seedSubscriptionAccounts } = require('./seed-subscription');
+  await seedSubscriptionAccounts(dbModule.db);
+  await dbModule.closeDb();
+
+  const childEnv = { ...process.env, PORT, DB_PATH, NODE_ENV: 'test' };
+  delete childEnv.DATABASE_URL;
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, PORT, DB_PATH, NODE_ENV: 'test' },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';

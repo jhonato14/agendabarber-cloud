@@ -47,6 +47,15 @@
   </div>
 </div>
 
+<!-- Tela de bloqueio (teste grátis acabou) -->
+<div id="blocked" class="authwrap" style="display:none">
+  <div class="authcard">
+    <div class="stripe"></div>
+    <h1>Agenda<span>Barber</span></h1>
+    <div id="blocked-body" style="margin-top:14px"></div>
+  </div>
+</div>
+
 <!-- Painel -->
 <div id="layout">
   <div class="mobilebrand">
@@ -80,6 +89,7 @@
     </div>
 
     <section id="sec-home">
+      <div id="trial-banner"></div>
       <div class="grid c4" id="stats"></div>
       <div class="card">
         <h2>Agendamentos de hoje</h2>
@@ -197,6 +207,11 @@
           <button class="btn ghost" style="margin-top:12px">Alterar senha</button>
         </form>
         <button class="btn danger" style="margin-top:14px" onclick="doLogout()">Sair da conta</button>
+      </div>
+      <div class="card" id="admin-subs-card" style="display:none">
+        <h2>Assinaturas</h2>
+        <p class="muted">Todas as contas do app. Libere o acesso de quem pagou ou marque uma conta como isenta.</p>
+        <div class="scrollwrap" style="margin-top:12px"><div id="admin-subs-list" class="scroller"></div><div class="swipe-hint">Arraste para o lado →</div></div>
       </div>
     </section>
   </main>

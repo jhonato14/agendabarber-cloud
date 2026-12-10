@@ -56,6 +56,17 @@ CREATE TABLE IF NOT EXISTS accounts (
   password_hash TEXT NOT NULL,
   whatsapp TEXT DEFAULT '',
   logo TEXT DEFAULT '',
+  -- Assinatura (R$ 27/mês): teste grátis de 7 dias e depois cobrança.
+  -- trial_ends_at: fim do teste (conta nova = criação + 7 dias);
+  -- paid_until: pago até quando (nulo = nunca pagou);
+  -- is_exempt: conta isenta, nunca bloqueia (ex.: a do dono);
+  -- is_admin: vê e gerencia as assinaturas de todas as contas.
+  -- Datas em texto ISO (igual a sessions.expires_at) para o mesmo
+  -- tratamento nos dois bancos.
+  trial_ends_at TEXT,
+  paid_until TEXT,
+  is_exempt INTEGER NOT NULL DEFAULT 0,
+  is_admin INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -176,6 +187,14 @@ function createPgBackend(pool) {
     await pool.query(`ALTER TABLE services ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'servico'`);
     await pool.query(`ALTER TABLE services ADD COLUMN IF NOT EXISTS commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0`);
     await pool.query(`ALTER TABLE appointment_items ADD COLUMN IF NOT EXISTS commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0`);
+    // Migração: assinatura (teste de 7 dias + cobrança). Colunas novas
+    // em tabela que já pode existir com dados — o IF NOT EXISTS e o
+    // DEFAULT preenchem as linhas antigas sem apagar nada (trial nulo
+    // até a migração do servidor, que dá a carência de 7 dias).
+    await pool.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS trial_ends_at TEXT`);
+    await pool.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TEXT`);
+    await pool.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_exempt INTEGER NOT NULL DEFAULT 0`);
+    await pool.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_admin INTEGER NOT NULL DEFAULT 0`);
   })();
   // Erros de consulta carregam o SQL (só o texto, com $1... — sem
   // valores) para o log do servidor dizer qual consulta falhou.
@@ -238,6 +257,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   password_hash TEXT NOT NULL,
   whatsapp TEXT DEFAULT '',
   logo TEXT DEFAULT '',
+  trial_ends_at TEXT,
+  paid_until TEXT,
+  is_exempt INTEGER NOT NULL DEFAULT 0,
+  is_admin INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -384,6 +407,23 @@ CREATE TABLE IF NOT EXISTS appointment_items (
   const _itemCols = db.prepare("SELECT name FROM pragma_table_info('appointment_items')").all().map((r) => r.name);
   if (!_itemCols.includes('commission_pct')) {
     db.exec('ALTER TABLE appointment_items ADD COLUMN commission_pct REAL NOT NULL DEFAULT 0');
+  }
+
+  // Migração: assinatura (teste de 7 dias + cobrança). Contas antigas
+  // ficam com as colunas novas (trial nulo até a migração do servidor,
+  // que dá a carência de 7 dias e marca a conta do dono como isenta).
+  const _accCols = db.prepare("SELECT name FROM pragma_table_info('accounts')").all().map((r) => r.name);
+  if (!_accCols.includes('trial_ends_at')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN trial_ends_at TEXT');
+  }
+  if (!_accCols.includes('paid_until')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN paid_until TEXT');
+  }
+  if (!_accCols.includes('is_exempt')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN is_exempt INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!_accCols.includes('is_admin')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
   }
 
   return {

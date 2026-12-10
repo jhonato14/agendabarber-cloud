@@ -35,6 +35,17 @@ async function loadShop() {
   const r = await fetch(`/api/public/${slug}`);
   if (!r.ok) { err('Link de agendamento inválido ou barbearia não encontrada.'); $('bk-form').style.display = 'none'; return; }
   SHOP = await r.json();
+  // Conta bloqueada (teste acabou e não pagou): o cliente vê só o
+  // aviso, sem o formulário de agendamento. "Meus agendamentos"
+  // continua funcionando, para o cliente poder desmarcar.
+  if (SHOP.blocked) {
+    $('shop-head').innerHTML = `
+      ${SHOP.logo ? `<img class="logoimg" src="${SHOP.logo}" alt="Logomarca">` : ''}
+      <h1>${esc(SHOP.name)}</h1>`;
+    $('bk-form').style.display = 'none';
+    err('Agendamentos indisponíveis no momento.');
+    return;
+  }
   $('shop-head').innerHTML = `
     ${SHOP.logo ? `<img class="logoimg" src="${SHOP.logo}" alt="Logomarca">` : ''}
     <h1>${esc(SHOP.name)}</h1>

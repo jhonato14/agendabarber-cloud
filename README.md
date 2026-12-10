@@ -7,13 +7,30 @@ agendamento aparece na hora na agenda daquela barbearia, em qualquer
 aparelho.
 
 **Preço da assinatura: R$ 27/mês por barbearia.**
-(A cobrança ainda não está integrada — a integração de pagamentos
-vem depois.)
+Conta nova tem **7 dias grátis**; depois, o acesso bloqueia até o
+pagamento. A liberação é manual: o administrador (a conta do dono)
+libera no painel, em Ajustes → Assinaturas, por +30 dias — e marca
+contas como isentas quando quiser. A conta do dono é isenta para
+sempre. O link de pagamento é a variável de ambiente `PAYMENT_URL`
+(ainda sem valor — configurar no Render quando a assinatura da
+Kiwify estiver criada); sem ela, a tela de bloqueio pede para falar
+com o responsável. A liberação automática pelo e-mail do pagamento
+ainda não está integrada.
 
 ## O que o app faz
 
 - **Cadastro e login** com e-mail ou celular + senha (senha guardada
   com hash scrypt, sessão por cookie).
+- **Assinatura (R$ 27/mês):** conta nova tem 7 dias grátis (o painel
+  mostra "Teste grátis: X dias restantes"); depois, o painel e a
+  página pública de agendamento bloqueiam até o pagamento. O dono
+  entra normalmente para ver a tela de bloqueio e assinar; o login
+  do barbeiro de conta bloqueada também fica bloqueado. O admin
+  (Ajustes → Assinaturas) vê todas as contas com o status (em teste,
+  pago até, bloqueado ou isento) e libera por +30 dias ou marca como
+  isenta. A tela de bloqueio avisa para pagar com o mesmo e-mail do
+  cadastro no app, para a liberação ser automática — com outro
+  e-mail, a liberação é manual e pode demorar.
 - **Painel da barbearia:** Início, Agenda, Clientes, Serviços,
   Equipe (com comissões), Caixa (entradas/saídas/comissões a pagar),
   Relatórios e Ajustes (nome, WhatsApp e logomarca própria).
@@ -87,6 +104,10 @@ Variáveis de ambiente:
   app usa o Postgres; sem ela, usa o SQLite local.
 - `DB_PATH` — caminho do arquivo SQLite (padrão `./agendabarber.db`;
   só vale sem `DATABASE_URL`).
+- `PAYMENT_URL` — link de pagamento da assinatura (Kiwify). É o
+  destino do botão "Assinar por R$ 27/mês" na tela de bloqueio.
+  Sem ela, o botão não aparece e a tela pede para falar com o
+  responsável.
 - `NODE_ENV=production` — ativa cookie seguro (HTTPS).
 
 ## Testes
@@ -134,8 +155,8 @@ docker run -p 3000:3000 -v agendabarber-data:/app/data -e DB_PATH=/app/data/agen
 
 ## Próximos passos (não implementados aqui)
 
-- Cobrança da assinatura de R$ 27/mês (Kiwify recorrente ou
-  outro meio de pagamento) com bloqueio de conta inadimplente.
+- Liberação automática da assinatura pelo e-mail do pagamento
+  (webhook da Kiwify ou outro meio de pagamento).
 - Domínio próprio.
 - Backup automático do banco.
 - Recuperação de senha por e-mail/SMS.

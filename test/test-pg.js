@@ -1,5 +1,9 @@
 // Testes contra Postgres emulado em memória (pg-mem).
 // Não precisa de banco real nem da DATABASE_URL da Neon.
+// A DATABASE_URL é ignorada aqui de propósito: mesmo que o ambiente
+// a tenha definida (ex.: npm test com Postgres real), este arquivo
+// testa só o pg-mem.
+delete process.env.DATABASE_URL;
 process.env.DB_PATH = `/tmp/agendabarber-test-pg-${process.pid}.db`;
 process.env.PORT = '3456';
 
@@ -11,6 +15,11 @@ const dbModule = require('../db');
   const { Pool } = mem.adapters.createPg();
   const pool = new Pool();
   await dbModule.__setPoolForTests(pool);
+
+  // Contas pré-existentes para os testes de assinatura (antes do
+  // start(), para a migração marcar a mais antiga como isenta/admin).
+  const { seedSubscriptionAccounts } = require('./seed-subscription');
+  await seedSubscriptionAccounts(dbModule.db);
 
   const { start } = require('../server');
   const server = await start();

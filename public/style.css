@@ -34,6 +34,9 @@ img{max-width:100%}
 .btn.sm{padding:7px 12px;font-size:13px;min-height:36px}
 .btn:disabled{opacity:.55;cursor:not-allowed}
 
+/* Aviso do teste grátis no Início */
+.trial-banner{background:var(--gold-soft);border:2px solid var(--gold);border-radius:var(--radius);padding:12px 16px;margin-bottom:18px;font-weight:600}
+
 /* Cartões brancos */
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:18px;box-shadow:0 10px 30px rgba(16,18,20,.10)}
 .muted{color:var(--muted);font-size:13px}

@@ -39,7 +39,14 @@ async function api(path, opts = {}) {
   // no painel na próxima leitura, sem sair e entrar de novo.
   const r = await fetch(path, { cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...opts });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || 'Erro na operação.');
+  if (!r.ok) {
+    // O erro carrega o status e o flag de bloqueio: quem chama decide
+    // o que fazer (ex.: recarregar para mostrar a tela de bloqueio).
+    const err = new Error(j.error || 'Erro na operação.');
+    err.status = r.status;
+    err.blocked = !!j.blocked;
+    throw err;
+  }
   return j;
 }
 function errBox(msg) { const e = $('auth-err'); e.textContent = msg; e.style.display = 'block'; $('auth-ok').style.display = 'none'; }
@@ -79,6 +86,12 @@ async function doLogout() {
 async function enter() {
   const j = await api('/api/auth/me');
   ME = j;
+  // Conta bloqueada (teste acabou e não pagou): mostra a tela de
+  // bloqueio em vez do painel, com o botão de assinar.
+  if (j.subscription && j.subscription.blocked) {
+    showBlocked(j);
+    return;
+  }
   $('auth').style.display = 'none';
   $('layout').classList.add('on');
   if (j.role === 'barber') {
@@ -90,6 +103,27 @@ async function enter() {
   }
   await loadData();
   if (j.role === 'barber') go('agenda');
+}
+// Tela de bloqueio: teste grátis acabou e a conta não está paga.
+// Mostra o preço, o botão de assinar (só se PAYMENT_URL estiver
+// configurado no servidor) e o aviso para pagar com o mesmo e-mail
+// do cadastro — é ele que identifica o pagamento e libera o acesso
+// automaticamente; com outro e-mail, a liberação é manual e demora.
+function showBlocked(j) {
+  $('auth').style.display = 'none';
+  $('layout').classList.remove('on');
+  const pay = j.payment_url;
+  const login = (j.account && j.account.login) || '';
+  const isEmail = login.includes('@');
+  $('blocked-body').innerHTML = `
+    <h2 style="text-align:center">Seu teste grátis acabou</h2>
+    <p style="text-align:center;margin:10px 0">Para continuar usando o AgendaBarber, assine por <b>R$ 27/mês</b>.</p>
+    ${pay ? `<a class="btn gold" style="display:block;text-align:center;text-decoration:none;margin:14px 0" href="${esc(pay)}" target="_blank" rel="noopener">Assinar por R$ 27/mês</a>` : `<p class="muted" style="text-align:center">Para liberar seu acesso, fale com o responsável.</p>`}
+    ${login ? `<p style="text-align:center;margin:10px 0"><b>${isEmail ? 'Seu e-mail cadastrado' : 'Seu login cadastrado'}:</b> ${esc(login)}</p>` : ''}
+    <p class="muted" style="text-align:center"><b>Atenção:</b> pague com o mesmo e-mail do seu cadastro no app — é ele que identifica o pagamento e libera o acesso automaticamente. Se pagar com outro e-mail, a liberação pode demorar (precisa de liberação manual).</p>
+    <p class="muted" style="text-align:center;margin-top:10px">Já paguei? Fale com o responsável para liberar seu acesso.</p>
+    <button class="btn ghost" style="width:100%;margin-top:16px" onclick="doLogout()">Sair</button>`;
+  $('blocked').style.display = 'flex';
 }
 let refreshing = false; // refresh em andamento (evita requisições em paralelo)
 let lastRefresh = 0;    // instante do último carregamento de dados
@@ -115,6 +149,9 @@ async function refreshData() {
     lastRefresh = Date.now();
     renderAll();
   } catch (e) {
+    // A conta pode ter sido bloqueada no meio da sessão (o teste
+    // venceu): recarrega para mostrar a tela de bloqueio.
+    if (e && e.blocked) { location.reload(); return; }
     // Sem sessão ou sem rede: mantém os dados atuais na tela.
   } finally {
     refreshing = false;
@@ -142,6 +179,8 @@ function go(sec) {
   // Ao abrir a Agenda, busca os dados de novo: agendamentos feitos
   // pela página pública aparecem na hora, sem sair e entrar de novo.
   if (sec === 'agenda') refreshData();
+  // Ao abrir os Ajustes, carrega a lista de assinaturas (só o admin vê).
+  if (sec === 'ajustes') loadAdminAccounts();
 }
 
 // ---------- Indicativo de rolagem lateral nas tabelas ----------
@@ -246,6 +285,14 @@ function renderAll() {
   $('link-home').innerHTML = linkBlockHTML();
   $('link-agenda').innerHTML = linkBlockHTML();
   $('link-settings').innerHTML = linkBlockHTML();
+
+  // Aviso do teste grátis no topo do Início (só quem está no teste
+  // vê; isento e pago não veem nada). Lembra de assinar com o mesmo
+  // e-mail do cadastro, para a liberação ser automática.
+  const sub = ME && ME.subscription;
+  $('trial-banner').innerHTML = (sub && sub.status === 'teste')
+    ? `<div class="trial-banner">Teste grátis: ${sub.days_left} dia${sub.days_left === 1 ? '' : 's'} restante${sub.days_left === 1 ? '' : 's'} — ao assinar, use o mesmo e-mail do cadastro.</div>`
+    : '';
 
   // Início
   const today = todayStr();
@@ -383,6 +430,8 @@ function renderAll() {
   $('account-info').textContent = a.login ? `Logado como ${a.login} — link da sua barbearia: ${bookingUrl()}` : '';
   $('logo-preview').innerHTML = a.logo ? `<img class="logoimg" src="${a.logo}" alt="Logomarca atual">` : '';
   logoData = null;
+  // Assinaturas (só o admin vê o cartão; a lista vem de loadAdminAccounts).
+  renderAdminAccounts();
   markScrollables();
 }
 
@@ -737,6 +786,64 @@ async function changePassword(e) {
     await api('/api/auth/password', { method: 'PUT', body: JSON.stringify({ current: $('pw-cur').value, next: $('pw-new').value }) });
     alert('Senha alterada!');
     $('pw-cur').value = ''; $('pw-new').value = '';
+  } catch (err) { alert(err.message); }
+}
+
+// ---------- Assinaturas (só o admin) ----------
+// Lista todas as contas do app com o status da assinatura; o admin
+// libera quem pagou (+30 dias) ou marca uma conta como isenta. A
+// lista carrega ao abrir os Ajustes e depois de cada ação — o
+// refresh automático não roda nos Ajustes, então nada apaga a lista.
+let ADMIN_ACCOUNTS = null;
+function subLabel(a) {
+  const s = a.subscription || {};
+  if (s.status === 'isento') return 'Isenta';
+  if (s.status === 'pago') return `Pago até ${fmtDate(String(s.paid_until || '').slice(0, 10))}`;
+  if (s.status === 'teste') return `Em teste até ${fmtDate(String(s.trial_ends_at || '').slice(0, 10))}`;
+  return 'Bloqueado';
+}
+function renderAdminAccounts() {
+  const card = $('admin-subs-card');
+  if (!card) return;
+  const isAdmin = ME && ME.account && ME.account.is_admin;
+  card.style.display = isAdmin ? '' : 'none';
+  if (!isAdmin) return;
+  const list = ADMIN_ACCOUNTS;
+  $('admin-subs-list').innerHTML = list === null
+    ? '<p class="muted">Carregando assinaturas…</p>'
+    : list.length ? `<table><thead><tr><th>Barbearia</th><th>Contato</th><th>Status</th><th>Ações</th></tr></thead><tbody>${
+      list.map((a) => `<tr><td>${esc(a.name)}${a.is_admin ? ' <span class="muted">(admin)</span>' : ''}</td><td>${esc(a.login)}${a.whatsapp ? `<br><span class="muted">${esc(a.whatsapp)}</span>` : ''}</td><td>${subLabel(a)}</td><td><div class="row">
+        <button class="btn sm" onclick="adminExtend(${a.id})">Liberar +30 dias</button>
+        ${a.is_exempt
+          ? (a.id === ME.account.id ? '' : `<button class="btn sm ghost" onclick="adminExempt(${a.id}, false)">Remover isenção</button>`)
+          : `<button class="btn sm ghost" onclick="adminExempt(${a.id}, true)">Marcar como isento</button>`}
+      </div></td></tr>`).join('')
+    }</tbody></table>` : '<p class="muted">Nenhuma conta.</p>';
+  markScrollables();
+}
+async function loadAdminAccounts() {
+  if (!ME || !ME.account || !ME.account.is_admin) return;
+  try {
+    const j = await api('/api/admin/accounts');
+    ADMIN_ACCOUNTS = j.accounts || [];
+  } catch (e) {
+    ADMIN_ACCOUNTS = [];
+  }
+  renderAdminAccounts();
+}
+async function adminExtend(id) {
+  if (!confirm('Liberar o acesso desta conta por mais 30 dias?')) return;
+  try {
+    const j = await api(`/api/admin/accounts/${id}/extend`, { method: 'POST', body: JSON.stringify({ days: 30 }) });
+    alert(`Acesso liberado até ${fmtDate(String(j.paid_until).slice(0, 10))}.`);
+    await loadAdminAccounts();
+  } catch (err) { alert(err.message); }
+}
+async function adminExempt(id, exempt) {
+  if (!confirm(exempt ? 'Marcar esta conta como isenta (nunca bloqueia)?' : 'Remover a isenção desta conta?')) return;
+  try {
+    await api(`/api/admin/accounts/${id}/exempt`, { method: 'POST', body: JSON.stringify({ exempt }) });
+    await loadAdminAccounts();
   } catch (err) { alert(err.message); }
 }
 

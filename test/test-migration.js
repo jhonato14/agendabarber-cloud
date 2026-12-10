@@ -93,12 +93,16 @@ CREATE TABLE appointment_items (
 
 async function testSqlite() {
   console.log('Migração SQLite (banco antigo com barbeiro):');
+  // A DATABASE_URL é ignorada aqui de propósito: mesmo que o ambiente
+  // a tenha definida, esta parte testa só o SQLite local.
+  delete process.env.DATABASE_URL;
   const DB_PATH = `/tmp/agendabarber-test-migration-sqlite-${process.pid}.db`;
   try { fs.unlinkSync(DB_PATH); } catch { /* não existia */ }
   const { DatabaseSync } = require('node:sqlite');
   const legacy = new DatabaseSync(DB_PATH);
   legacy.exec(LEGACY_ACCOUNTS_SQLITE);
   legacy.exec(`INSERT INTO accounts (name, slug, login, password_hash) VALUES ('Barbearia Antiga', 'barbearia-antiga', 'dono@antiga.com', 'hash')`);
+  legacy.exec(`INSERT INTO accounts (name, slug, login, password_hash) VALUES ('Outra Antiga', 'outra-antiga', 'outro@antiga.com', 'hash')`);
   legacy.exec(`INSERT INTO barbers (account_id, name, commission, active) VALUES (1, 'João Antigo', 40, 1)`);
   legacy.exec(`INSERT INTO services (account_id, name, price, duration_min, active) VALUES (1, 'Corte social', 35, 30, 1)`);
   legacy.exec(`INSERT INTO appointment_items (account_id, appointment_id, type, name, price, quantity) VALUES (1, 1, 'produto', 'Pomada antiga', 30, 2)`);
@@ -131,6 +135,19 @@ async function testSqlite() {
     const i2 = await dbModule.db.prepare('SELECT * FROM appointment_items WHERE id = ?').get(items[0].id);
     return s2 && s2.type === 'produto' && Number(s2.commission_pct) === 15 && i2 && Number(i2.commission_pct) === 10;
   })());
+  // Migração da assinatura: contas antigas sem trial_ends_at — a mais
+  // antiga vira isenta e admin (é a do dono), as demais ganham 7 dias
+  // de carência a partir de agora, sem bloquear ninguém de surpresa.
+  const { migrateLegacySubscriptions } = require('../server');
+  await migrateLegacySubscriptions();
+  const accs = await dbModule.db.prepare('SELECT * FROM accounts ORDER BY id').all();
+  check('conta antiga mais antiga virou isenta e admin', accs[0] && Number(accs[0].is_exempt) === 1 && Number(accs[0].is_admin) === 1, JSON.stringify(accs[0]));
+  check('conta antiga mais antiga ganhou 7 dias de teste', accs[0] && accs[0].trial_ends_at && Math.abs(new Date(accs[0].trial_ends_at).getTime() - (Date.now() + 7 * 24 * 3600 * 1000)) < 60 * 1000, accs[0] && accs[0].trial_ends_at);
+  check('segunda conta antiga ganhou 7 dias de teste sem isenção', accs[1] && accs[1].trial_ends_at && Number(accs[1].is_exempt) === 0 && Number(accs[1].is_admin) === 0 && Math.abs(new Date(accs[1].trial_ends_at).getTime() - (Date.now() + 7 * 24 * 3600 * 1000)) < 60 * 1000, JSON.stringify(accs[1]));
+  // Idempotente: rodar de novo não muda nada.
+  await migrateLegacySubscriptions();
+  const accs2 = await dbModule.db.prepare('SELECT * FROM accounts ORDER BY id').all();
+  check('migração da assinatura é idempotente', accs2[0] && accs2[0].trial_ends_at === accs[0].trial_ends_at && accs2[1] && accs2[1].trial_ends_at === accs[1].trial_ends_at, JSON.stringify(accs2));
   await dbModule.closeDb();
   try { fs.unlinkSync(DB_PATH); } catch { /* já removido */ }
 }
@@ -148,6 +165,7 @@ async function testPgReal() {
     await pool.query('DROP TABLE IF EXISTS appointment_items CASCADE; DROP TABLE IF EXISTS services CASCADE; DROP TABLE IF EXISTS barbers CASCADE; DROP TABLE IF EXISTS accounts CASCADE');
     await pool.query(LEGACY_ACCOUNTS_PG);
     await pool.query(`INSERT INTO accounts (name, slug, login, password_hash) VALUES ('Barbearia Antiga', 'barbearia-antiga', 'dono@antiga.com', 'hash')`);
+    await pool.query(`INSERT INTO accounts (name, slug, login, password_hash) VALUES ('Outra Antiga', 'outra-antiga', 'outro@antiga.com', 'hash')`);
     await pool.query(`INSERT INTO barbers (account_id, name, commission, active) VALUES (1, 'João Antigo', 40, 1)`);
     await pool.query(`INSERT INTO services (account_id, name, price, duration_min, active) VALUES (1, 'Corte social', 35, 30, 1)`);
     await pool.query(`INSERT INTO appointment_items (account_id, appointment_id, type, name, price, quantity) VALUES (1, 1, 'produto', 'Pomada antiga', 30, 2)`);
@@ -175,6 +193,18 @@ async function testPgReal() {
       const i2 = await dbModule.db.prepare('SELECT * FROM appointment_items WHERE id = ?').get(items[0].id);
       return s2 && s2.type === 'produto' && Number(s2.commission_pct) === 15 && i2 && Number(i2.commission_pct) === 10;
     })());
+    // Migração da assinatura: contas antigas sem trial_ends_at — a mais
+    // antiga vira isenta e admin (é a do dono), as demais ganham 7 dias
+    // de carência a partir de agora, sem bloquear ninguém de surpresa.
+    const { migrateLegacySubscriptions } = require('../server');
+    await migrateLegacySubscriptions();
+    const accs = await dbModule.db.prepare('SELECT * FROM accounts ORDER BY id').all();
+    check('conta antiga mais antiga virou isenta e admin', accs[0] && (accs[0].is_exempt === true || Number(accs[0].is_exempt) === 1) && (accs[0].is_admin === true || Number(accs[0].is_admin) === 1), JSON.stringify(accs[0]));
+    check('conta antiga mais antiga ganhou 7 dias de teste', accs[0] && accs[0].trial_ends_at && Math.abs(new Date(accs[0].trial_ends_at).getTime() - (Date.now() + 7 * 24 * 3600 * 1000)) < 60 * 1000, accs[0] && accs[0].trial_ends_at);
+    check('segunda conta antiga ganhou 7 dias de teste sem isenção', accs[1] && accs[1].trial_ends_at && (accs[1].is_exempt === false || Number(accs[1].is_exempt) === 0) && (accs[1].is_admin === false || Number(accs[1].is_admin) === 0) && Math.abs(new Date(accs[1].trial_ends_at).getTime() - (Date.now() + 7 * 24 * 3600 * 1000)) < 60 * 1000, JSON.stringify(accs[1]));
+    await migrateLegacySubscriptions();
+    const accs2 = await dbModule.db.prepare('SELECT * FROM accounts ORDER BY id').all();
+    check('migração da assinatura é idempotente', accs2[0] && accs2[0].trial_ends_at === accs[0].trial_ends_at && accs2[1] && accs2[1].trial_ends_at === accs[1].trial_ends_at, JSON.stringify(accs2));
     await dbModule.closeDb();
   } catch (err) {
     check('migração no Postgres real (conexão/schema)', false, err.message);

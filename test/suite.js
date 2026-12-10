@@ -419,6 +419,119 @@ async function runTests(base) {
   r = await api(base, 'GET', `/api/public/${slugB}/appointments?phone=85977776666`);
   check('telefone de A não lista nada em B', r.status === 200 && r.data.appointments.length === 0, JSON.stringify(r.data));
 
+  // ---------- 8. Assinatura: teste de 7 dias, bloqueio e liberação ----------
+  // Contas pré-existentes (criadas pelos runners antes do servidor
+  // subir): admin@teste.com (Régua Máxima, a mais antiga — isenta e
+  // admin na migração), vencida@teste.com (teste vencido, bloqueada),
+  // pagavencida@teste.com (pago vencido, bloqueada) e
+  // pagafutura@teste.com (paga até o futuro, liberada). O barbeiro
+  // Zé (ze@teste.com) é da conta vencida.
+  r = await api(base, 'GET', '/api/auth/me', undefined, ownerCookie);
+  check('conta nova (dono) está em teste de 7 dias', r.status === 200 && r.data.subscription && r.data.subscription.status === 'teste' && r.data.subscription.days_left === 7, JSON.stringify(r.data && r.data.subscription));
+  check('conta nova tem trial_ends_at', r.data && r.data.account && !!r.data.account.trial_ends_at, JSON.stringify(r.data && r.data.account));
+
+  // Conta isenta: nunca bloqueia.
+  r = await api(base, 'POST', '/api/auth/login', { login: 'admin@teste.com', password: 'senha123' });
+  check('login do admin (Régua Máxima) -> 200', r.status === 200 && r.data.role === 'owner', `status ${r.status}`);
+  const adminCookie = cookieFrom(r);
+  r = await api(base, 'GET', '/api/auth/me', undefined, adminCookie);
+  check('conta do dono é isenta e admin', r.status === 200 && r.data.subscription.status === 'isento' && r.data.account.is_admin, JSON.stringify(r.data && { s: r.data.subscription, a: r.data.account && r.data.account.is_admin }));
+  r = await api(base, 'GET', '/api/data', undefined, adminCookie);
+  check('conta isenta acessa /api/data -> 200', r.status === 200, `status ${r.status}`);
+
+  // Conta com teste vencido: o dono entra (para ver a tela de
+  // bloqueio), mas o painel e a API ficam bloqueados.
+  r = await api(base, 'POST', '/api/auth/login', { login: 'vencida@teste.com', password: 'senha123' });
+  check('login do dono de conta vencida -> 200 (vê a tela de bloqueio)', r.status === 200, `status ${r.status}`);
+  const vencidaCookie = cookieFrom(r);
+  r = await api(base, 'GET', '/api/auth/me', undefined, vencidaCookie);
+  check('conta vencida está bloqueada', r.status === 200 && r.data.subscription && r.data.subscription.blocked === true && r.data.subscription.status === 'bloqueado', JSON.stringify(r.data && r.data.subscription));
+  r = await api(base, 'GET', '/api/data', undefined, vencidaCookie);
+  check('conta vencida: /api/data -> 403 com blocked', r.status === 403 && r.data && r.data.blocked === true, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'X', service_id: degrade.id, date, time: '10:00' }, vencidaCookie);
+  check('conta vencida: criar agendamento -> 403', r.status === 403, `status ${r.status}`);
+
+  // Barbeiro de conta bloqueada: nem o login passa.
+  r = await api(base, 'POST', '/api/auth/login', { login: 'ze@teste.com', password: 'senha123' });
+  check('barbeiro de conta bloqueada: login -> 403', r.status === 403 && r.data && r.data.blocked === true, `status ${r.status} ${JSON.stringify(r.data)}`);
+
+  // Conta paga vencida: bloqueada; conta paga até o futuro: liberada.
+  r = await api(base, 'POST', '/api/auth/login', { login: 'pagavencida@teste.com', password: 'senha123' });
+  const pagaVencidaCookie = cookieFrom(r);
+  r = await api(base, 'GET', '/api/data', undefined, pagaVencidaCookie);
+  check('conta com pagamento vencido: /api/data -> 403', r.status === 403, `status ${r.status}`);
+  r = await api(base, 'POST', '/api/auth/login', { login: 'pagafutura@teste.com', password: 'senha123' });
+  const pagaFuturaCookie = cookieFrom(r);
+  r = await api(base, 'GET', '/api/auth/me', undefined, pagaFuturaCookie);
+  check('conta paga até o futuro está liberada (status pago)', r.status === 200 && r.data.subscription && r.data.subscription.status === 'pago' && r.data.subscription.blocked === false, JSON.stringify(r.data && r.data.subscription));
+  r = await api(base, 'GET', '/api/data', undefined, pagaFuturaCookie);
+  check('conta paga: /api/data -> 200', r.status === 200, `status ${r.status}`);
+
+  // Página pública de conta bloqueada: indisponível.
+  r = await api(base, 'GET', '/api/public/barbearia-vencida');
+  check('página pública de conta bloqueada traz blocked: true', r.status === 200 && r.data && r.data.blocked === true, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'GET', '/api/public/barbearia-vencida/slots?date=' + date);
+  check('slots de conta bloqueada -> 403', r.status === 403, `status ${r.status}`);
+  r = await api(base, 'POST', '/api/public/barbearia-vencida/book', { client_name: 'X', phone: '85911112222', service_id: 1, date, time: '10:00' });
+  check('reserva em conta bloqueada -> 403', r.status === 403, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/public/barbearia-paga');
+  check('página pública de conta paga não está bloqueada', r.status === 200 && r.data && r.data.blocked === false, `status ${r.status} ${JSON.stringify(r.data)}`);
+
+  // Admin: só ele vê e usa as assinaturas.
+  r = await api(base, 'GET', '/api/admin/accounts', undefined, ownerCookie);
+  check('dono sem admin: listar assinaturas -> 403', r.status === 403, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/admin/accounts', undefined, barberCookie);
+  check('barbeiro: listar assinaturas -> 403', r.status === 403, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/admin/accounts', undefined, adminCookie);
+  check('admin lista as contas -> 200', r.status === 200 && Array.isArray(r.data.accounts) && r.data.accounts.length >= 5, `status ${r.status} n=${r.data && r.data.accounts && r.data.accounts.length}`);
+  const vencidaAcc = (r.data.accounts || []).find((a) => a.login === 'vencida@teste.com');
+  const pagaFuturaAcc = (r.data.accounts || []).find((a) => a.login === 'pagafutura@teste.com');
+  const pagaVencidaAcc = (r.data.accounts || []).find((a) => a.login === 'pagavencida@teste.com');
+  check('lista mostra a vencida como bloqueada', vencidaAcc && vencidaAcc.subscription && vencidaAcc.subscription.status === 'bloqueado', JSON.stringify(vencidaAcc && vencidaAcc.subscription));
+  check('lista mostra a paga futura como paga', pagaFuturaAcc && pagaFuturaAcc.subscription && pagaFuturaAcc.subscription.status === 'pago', JSON.stringify(pagaFuturaAcc && pagaFuturaAcc.subscription));
+
+  // Admin libera a vencida por +30 dias: ela volta a usar o app, e
+  // o barbeiro dela também volta a entrar.
+  r = await api(base, 'POST', `/api/admin/accounts/${vencidaAcc.id}/extend`, { days: 30 }, adminCookie);
+  check('admin libera vencida +30 dias -> 200', r.status === 200 && r.data && !!r.data.paid_until, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const paidUntilVencida = r.data && r.data.paid_until;
+  check('paid_until liberado é ~30 dias à frente', paidUntilVencida && Math.abs(new Date(paidUntilVencida).getTime() - (Date.now() + 30 * 24 * 3600 * 1000)) < 60 * 1000, paidUntilVencida);
+  r = await api(base, 'GET', '/api/data', undefined, vencidaCookie);
+  check('conta liberada: /api/data -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'POST', '/api/auth/login', { login: 'ze@teste.com', password: 'senha123' });
+  check('barbeiro da conta liberada entra -> 200', r.status === 200 && r.data.role === 'barber', `status ${r.status}`);
+  r = await api(base, 'GET', '/api/public/barbearia-vencida');
+  check('página pública da conta liberada não está bloqueada', r.status === 200 && r.data && r.data.blocked === false, `status ${r.status}`);
+
+  // Estender de novo parte do vencimento atual (não de hoje): quem
+  // renova antes não perde os dias que já tinha.
+  r = await api(base, 'POST', `/api/admin/accounts/${vencidaAcc.id}/extend`, { days: 30 }, adminCookie);
+  const paidUntil2 = r.data && r.data.paid_until;
+  check('segunda liberação soma 30 dias ao vencimento atual', paidUntil2 && Math.abs(new Date(paidUntil2).getTime() - (new Date(paidUntilVencida).getTime() + 30 * 24 * 3600 * 1000)) < 60 * 1000, `${paidUntil2} vs ${paidUntilVencida}`);
+  // E a paga futura: estender soma ao paid_until dela também.
+  const oldPaid = pagaFuturaAcc.paid_until;
+  r = await api(base, 'POST', `/api/admin/accounts/${pagaFuturaAcc.id}/extend`, { days: 30 }, adminCookie);
+  check('estender conta paga soma 30 dias ao paid_until dela', r.status === 200 && r.data.paid_until && Math.abs(new Date(r.data.paid_until).getTime() - (new Date(oldPaid).getTime() + 30 * 24 * 3600 * 1000)) < 60 * 1000, `${r.data && r.data.paid_until} vs ${oldPaid}`);
+
+  // Isenção: admin marca a paga vencida como isenta (libera) e
+  // depois remove (volta a bloquear). A própria isenção do admin
+  // não pode ser removida por ele mesmo.
+  r = await api(base, 'POST', `/api/admin/accounts/${pagaVencidaAcc.id}/exempt`, { exempt: true }, adminCookie);
+  check('admin marca paga vencida como isenta -> 200', r.status === 200 && r.data.is_exempt === true, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'GET', '/api/data', undefined, pagaVencidaCookie);
+  check('conta isenta: /api/data -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'POST', `/api/admin/accounts/${pagaVencidaAcc.id}/exempt`, { exempt: false }, adminCookie);
+  check('admin remove a isenção -> 200', r.status === 200 && r.data.is_exempt === false, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, pagaVencidaCookie);
+  check('sem isenção, a conta volta a bloquear -> 403', r.status === 403, `status ${r.status}`);
+  const adminAcc = (await api(base, 'GET', '/api/admin/accounts', undefined, adminCookie)).data.accounts.find((a) => a.login === 'admin@teste.com');
+  r = await api(base, 'POST', `/api/admin/accounts/${adminAcc.id}/exempt`, { exempt: false }, adminCookie);
+  check('admin não remove a própria isenção -> 400', r.status === 400, `status ${r.status}`);
+  r = await api(base, 'POST', '/api/admin/accounts/99999/extend', { days: 30 }, adminCookie);
+  check('estender conta inexistente -> 404', r.status === 404, `status ${r.status}`);
+  r = await api(base, 'POST', `/api/admin/accounts/${vencidaAcc.id}/extend`, { days: 0 }, adminCookie);
+  check('estender com 0 dias -> 400', r.status === 400, `status ${r.status}`);
+
   console.log(`\nResultado: ${passed} passaram, ${failed} falharam`);
   return failed;
 }
