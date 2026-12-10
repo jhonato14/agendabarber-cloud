@@ -242,6 +242,14 @@ body.barber .linkblock,body.barber .owner-only{display:none!important}
 .sales-faq details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px}
 .sales-faq summary{font-weight:700;cursor:pointer}
 .sales-faq p{color:var(--muted);margin-top:8px;font-size:14px}
+
+/* Ajuda (Ajustes): perguntas em sanfona, mesmo padrão da página de vendas */
+.faq h3{margin:18px 0 8px}
+.faq h3:first-child{margin-top:6px}
+.faq details{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px}
+.faq details[open]{background:#fff}
+.faq summary{font-weight:700;cursor:pointer}
+.faq details p{color:var(--muted);margin-top:8px;font-size:14px}
 .sales-cta{background:var(--nav);color:#fff;text-align:center;padding:36px 16px}
 .sales-cta h2{color:#fff}
 .sales-cta p{color:#c9ccd1;margin:8px auto 20px;max-width:520px}
