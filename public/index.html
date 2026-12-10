@@ -65,6 +65,7 @@
       <button data-sec="equipe" onclick="go('equipe')"><span class="ticon">💈</span><span class="tlabel">Equipe</span></button>
       <button data-sec="caixa" onclick="go('caixa')"><span class="ticon">💰</span><span class="tlabel">Caixa</span></button>
       <button data-sec="relatorios" onclick="go('relatorios')"><span class="ticon">📊</span><span class="tlabel">Relatórios</span></button>
+      <button data-sec="comissao" class="nav-comissao" onclick="go('comissao')"><span class="ticon">💵</span><span class="tlabel">Minha comissão</span></button>
       <button data-sec="ajustes" onclick="go('ajustes')"><span class="ticon">⚙️</span><span class="tlabel">Ajustes</span></button>
     </nav>
     <button class="btn ghost logout" onclick="doLogout()">Sair</button>
@@ -72,7 +73,10 @@
   <main>
     <div class="topbar">
       <h1 id="page-title">Início</h1>
-      <div id="brand-box"></div>
+      <div style="display:flex;gap:10px;align-items:center">
+        <div id="brand-box"></div>
+        <button class="btn ghost sm barber-only" onclick="doLogout()">Sair</button>
+      </div>
     </div>
 
     <section id="sec-home">
@@ -86,7 +90,7 @@
 
     <section id="sec-agenda" class="hidden">
       <div class="linkblock" id="link-agenda" style="margin-bottom:16px"></div>
-      <div class="card">
+      <div class="card owner-only">
         <h2>Novo agendamento</h2>
         <form onsubmit="createAppointment(event)" class="grid c2">
           <div><label>Nome do cliente</label><input id="ap-client-name" list="ap-clients-name" required placeholder="Digite o nome do cliente" autocomplete="off" oninput="fillApPhone()"></div>
@@ -162,6 +166,10 @@
       <div class="card"><h2>Relatório</h2><div id="report"></div></div>
     </section>
 
+    <section id="sec-comissao" class="hidden">
+      <div class="card"><div id="my-commission"></div></div>
+    </section>
+
     <section id="sec-ajustes" class="hidden">
       <div class="linkblock" id="link-settings" style="margin-bottom:16px"></div>
       <div class="card">
@@ -198,6 +206,7 @@
     <button data-sec="equipe" onclick="go('equipe')"><span class="ticon">💈</span><span class="tlabel">Equipe</span></button>
     <button data-sec="caixa" onclick="go('caixa')"><span class="ticon">💰</span><span class="tlabel">Caixa</span></button>
     <button data-sec="relatorios" onclick="go('relatorios')"><span class="ticon">📊</span><span class="tlabel">Relatórios</span></button>
+    <button data-sec="comissao" class="nav-comissao" onclick="go('comissao')"><span class="ticon">💵</span><span class="tlabel">Minha comissão</span></button>
     <button data-sec="ajustes" onclick="go('ajustes')"><span class="ticon">⚙️</span><span class="tlabel">Ajustes</span></button>
   </nav>
 </div>

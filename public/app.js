@@ -1,5 +1,6 @@
 // AgendaBarber — painel da barbearia (admin).
 let DATA = null;       // dados da conta logada
+let ME = null;         // quem entrou: { role: 'owner' | 'barber', account, barber? }
 let SECTION = 'home';
 let logoData = null;
 
@@ -51,10 +52,18 @@ async function doLogout() {
 }
 async function enter() {
   const j = await api('/api/auth/me');
+  ME = j;
   $('auth').style.display = 'none';
   $('layout').classList.add('on');
-  $('who').textContent = `${j.account.name}\n${j.account.login}`;
+  if (j.role === 'barber') {
+    // Visão do barbeiro: só Agenda e Minha comissão (o CSS esconde o resto).
+    document.body.classList.add('barber');
+    $('who').textContent = `${j.barber.name}\nBarbeiro — ${j.account.name}`;
+  } else {
+    $('who').textContent = `${j.account.name}\n${j.account.login}`;
+  }
   await loadData();
+  if (j.role === 'barber') go('agenda');
 }
 async function loadData() {
   DATA = await api('/api/data');
@@ -66,7 +75,7 @@ function go(sec) {
   SECTION = sec;
   document.querySelectorAll('aside nav button, .tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.sec === sec));
   document.querySelectorAll('main section').forEach((s) => s.classList.toggle('hidden', s.id !== `sec-${sec}`));
-  $('page-title').textContent = { home: 'Início', agenda: 'Agenda', clientes: 'Clientes', servicos: 'Serviços', equipe: 'Equipe', caixa: 'Caixa', relatorios: 'Relatórios', ajustes: 'Ajustes' }[sec];
+  $('page-title').textContent = { home: 'Início', agenda: 'Agenda', clientes: 'Clientes', servicos: 'Serviços', equipe: 'Equipe', caixa: 'Caixa', relatorios: 'Relatórios', comissao: 'Minha comissão', ajustes: 'Ajustes' }[sec];
   renderAll();
 }
 
@@ -177,9 +186,14 @@ function renderAll() {
     DATA.services.map((s) => `<tr><td>${esc(s.name)}</td><td>${BRL(s.price)}</td><td>${s.duration_min} min</td><td>${s.active ? 'Sim' : 'Não'}</td><td><button class="btn sm danger" onclick="delItem('services',${s.id})">Excluir</button></td></tr>`).join('')
   }</tbody></table>`;
 
-  // Equipe
-  $('team-list').innerHTML = DATA.barbers.length ? `<table><thead><tr><th>Barbeiro</th><th>Comissão</th><th>Ativo</th><th></th></tr></thead><tbody>${
-    DATA.barbers.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.commission}%</td><td>${b.active ? 'Sim' : 'Não'}</td><td><button class="btn sm danger" onclick="delItem('barbers',${b.id})">Excluir</button></td></tr>`).join('')
+  // Equipe: cada barbeiro pode ter um acesso exclusivo (só agenda e
+  // comissão dele). O dono cria o acesso, troca a senha ou remove.
+  $('team-list').innerHTML = DATA.barbers.length ? `<table><thead><tr><th>Barbeiro</th><th>Comissão</th><th>Acesso</th><th>Ativo</th><th></th></tr></thead><tbody>${
+    DATA.barbers.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.commission}%</td><td>${b.access_login ? esc(b.access_login) : '<span class="muted">Sem acesso</span>'}</td><td>${b.active ? 'Sim' : 'Não'}</td><td><div class="row">${
+      b.access_login
+        ? `<button class="btn sm" onclick="openBarberAccess(${b.id}, true)">Trocar senha</button><button class="btn sm ghost" onclick="removeBarberAccess(${b.id})">Remover acesso</button>`
+        : `<button class="btn sm" onclick="openBarberAccess(${b.id}, false)">Criar acesso</button>`
+    }<button class="btn sm danger" onclick="delItem('barbers',${b.id})">Excluir</button></div></td></tr>`).join('')
   }</tbody></table>` : '<p class="muted">Nenhum barbeiro cadastrado.</p>';
 
   // Caixa
@@ -188,11 +202,20 @@ function renderAll() {
   const exp = DATA.transactions.filter((t) => t.type === 'expense' && t.date.startsWith(month)).reduce((s, t) => s + t.amount, 0);
   const comm = DATA.appointments.filter((x) => x.status === 'concluído' && x.date.startsWith(month) && x.barber_id)
     .reduce((s, x) => { const b = DATA.barbers.find((bb) => bb.id === x.barber_id); return s + (x.service_price * (b ? b.commission : 0) / 100); }, 0);
+  // Comissão nomeada por barbeiro, para identificar de quem é cada valor.
+  const commByBarber = DATA.barbers.map((b) => {
+    const list = DATA.appointments.filter((x) => x.status === 'concluído' && x.date.startsWith(month) && x.barber_id === b.id);
+    return { name: b.name, pct: b.commission, count: list.length, value: list.reduce((s, x) => s + x.service_price * b.commission / 100, 0) };
+  }).filter((c) => c.count > 0);
   $('cash-summary').innerHTML = `<div class="grid c3">
     <div class="stat"><b>${BRL(inc)}</b><span>Entradas no mês</span></div>
     <div class="stat"><b>${BRL(exp)}</b><span>Saídas no mês</span></div>
     <div class="stat"><b>${BRL(inc - exp)}</b><span>Saldo no mês</span></div>
-    <div class="stat"><b>${BRL(comm)}</b><span>Comissões a pagar (serviços concluídos)</span></div></div>`;
+    <div class="stat"><b>${BRL(comm)}</b><span>Comissões a pagar no mês (serviços concluídos)</span></div></div>
+    <h3 style="margin:14px 0 6px">Comissão por barbeiro — no mês</h3>
+    ${commByBarber.length
+      ? commByBarber.map((c) => `<p style="margin-bottom:4px">Comissão de ${esc(c.name)} (${c.pct}%): <b>${BRL(c.value)}</b> — ${c.count} atendimento${c.count > 1 ? 's' : ''} concluído${c.count > 1 ? 's' : ''}</p>`).join('')
+      : '<p class="muted">Nenhuma comissão no mês.</p>'}`;
   $('tx-list').innerHTML = DATA.transactions.length ? `<table><thead><tr><th>Data</th><th>Descrição</th><th>Tipo</th><th>Valor</th><th></th></tr></thead><tbody>${
     DATA.transactions.map((t) => `<tr><td>${fmtDate(t.date)}</td><td>${esc(t.description)}</td><td>${t.type === 'income' ? 'Entrada' : 'Saída'}</td><td>${BRL(t.amount)}</td><td><button class="btn sm danger" onclick="delItem('transactions',${t.id})">Excluir</button></td></tr>`).join('')
   }</tbody></table>` : '<p class="muted">Nenhum lançamento.</p>';
@@ -212,14 +235,37 @@ function renderAll() {
       <div class="stat"><b>${done.length ? BRL(rev / done.length) : BRL(0)}</b><span>Ticket médio</span></div>
     </div>
     <h3 style="margin:16px 0 8px">Por barbeiro</h3>
-    <table><thead><tr><th>Barbeiro</th><th>Atendimentos</th><th>Faturamento</th><th>Comissão</th></tr></thead><tbody>${perBarber || '<tr><td colspan="4" class="muted">Sem dados.</td></tr>'}</tbody></table>
+    <table><thead><tr><th>Barbeiro</th><th>Atendimentos</th><th>Faturamento</th><th>Comissão do barbeiro</th></tr></thead><tbody>${perBarber || '<tr><td colspan="4" class="muted">Sem dados.</td></tr>'}</tbody></table>
     <h3 style="margin:16px 0 8px">Serviços mais feitos</h3>
     <table><thead><tr><th>Serviço</th><th>Quantidade</th></tr></thead><tbody>${Object.entries(topSvc).sort((a, b) => b[1] - a[1]).map(([n, q]) => `<tr><td>${esc(n)}</td><td>${q}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Sem dados.</td></tr>'}</tbody></table>`;
+
+  // Minha comissão (visão do barbeiro: só os próprios atendimentos
+  // concluídos; a comissão aparece sempre com o nome dele).
+  const me = DATA.barbers[0];
+  if (me) {
+    const myDone = DATA.appointments.filter((x) => x.status === 'concluído');
+    const myMonth = myDone.filter((x) => x.date.startsWith(today.slice(0, 7)));
+    const commOf = (list) => list.reduce((s, x) => s + x.service_price * me.commission / 100, 0);
+    const revOf = (list) => list.reduce((s, x) => s + x.service_price, 0);
+    $('my-commission').innerHTML = `
+      <h2>Comissão de ${esc(me.name)}</h2>
+      <p class="muted" style="margin-bottom:14px">Você recebe ${me.commission}% sobre cada serviço concluído.</p>
+      <div class="grid c3">
+        <div class="stat"><b>${myMonth.length}</b><span>Atendimentos concluídos no mês</span></div>
+        <div class="stat"><b>${BRL(revOf(myMonth))}</b><span>Faturamento dos seus serviços no mês</span></div>
+        <div class="stat"><b>${BRL(commOf(myMonth))}</b><span>Comissão de ${esc(me.name)} no mês</span></div>
+        <div class="stat"><b>${BRL(commOf(myDone))}</b><span>Comissão de ${esc(me.name)} no total</span></div>
+      </div>
+      <h3 style="margin:16px 0 8px">Seus atendimentos concluídos</h3>
+      ${myDone.length ? `<table><thead><tr><th>Data</th><th>Cliente</th><th>Serviço</th><th>Valor</th><th>Comissão de ${esc(me.name)}</th></tr></thead><tbody>${
+        myDone.sort((x, y) => (y.date + y.time).localeCompare(x.date + x.time)).map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.client_name)}</td><td>${esc(x.service_name)}</td><td>${BRL(x.service_price)}</td><td>${BRL(x.service_price * me.commission / 100)}</td></tr>`).join('')
+      }</tbody></table>` : '<p class="muted">Nenhum atendimento concluído ainda.</p>'}`;
+  }
 
   // Ajustes
   $('st-name').value = a.name;
   $('st-whats').value = a.whatsapp || '';
-  $('account-info').textContent = `Logado como ${a.login} — link da sua barbearia: ${bookingUrl()}`;
+  $('account-info').textContent = a.login ? `Logado como ${a.login} — link da sua barbearia: ${bookingUrl()}` : '';
   $('logo-preview').innerHTML = a.logo ? `<img class="logoimg" src="${a.logo}" alt="Logomarca atual">` : '';
   logoData = null;
 }
@@ -231,8 +277,48 @@ async function setStatus(id, status) {
 }
 async function delItem(kind, id) {
   if (!confirm('Excluir este item?')) return;
-  await api(`/api/${kind}/${id}`, { method: 'DELETE' });
-  await loadData();
+  try {
+    await api(`/api/${kind}/${id}`, { method: 'DELETE' });
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+// ---------- Acesso exclusivo do barbeiro (só o dono gerencia) ----------
+function openBarberAccess(id, hasLogin) {
+  const b = (DATA?.barbers || []).find((x) => x.id === id);
+  if (!b) return;
+  $('modal-box').innerHTML = `<h2>${hasLogin ? 'Trocar senha' : 'Criar acesso'} — ${esc(b.name)}</h2>
+    <p class="muted" style="margin:8px 0">Esse acesso só permite ver a agenda e a comissão de ${esc(b.name)}. Não dá acesso a clientes, caixa, relatórios nem ajustes.</p>
+    <form onsubmit="saveBarberAccess(event, ${b.id}, ${hasLogin})">
+      ${hasLogin
+        ? `<p><b>Login:</b> ${esc(b.access_login || '')}</p>`
+        : `<label>E-mail ou celular (será o login do barbeiro)</label><input id="ba-login" required placeholder="voce@email.com ou (11) 99999-9999" autocomplete="off">`}
+      <label>${hasLogin ? 'Nova senha (mín. 6 caracteres)' : 'Senha (mín. 6 caracteres)'}</label>
+      <input id="ba-pass" type="password" required minlength="6" placeholder="Crie uma senha" autocomplete="new-password">
+      <div class="row" style="margin-top:14px"><button class="btn">${hasLogin ? 'Trocar senha' : 'Criar acesso'}</button><button type="button" class="btn ghost" onclick="closeModal()">Cancelar</button></div>
+    </form>`;
+  $('modal').classList.add('on');
+}
+async function saveBarberAccess(e, id, hasLogin) {
+  e.preventDefault();
+  try {
+    if (hasLogin) {
+      await api(`/api/barbers/${id}/login`, { method: 'PUT', body: JSON.stringify({ password: $('ba-pass').value }) });
+      alert('Senha do acesso alterada!');
+    } else {
+      await api(`/api/barbers/${id}/login`, { method: 'POST', body: JSON.stringify({ login: $('ba-login').value, password: $('ba-pass').value }) });
+      alert('Acesso criado! O barbeiro já pode entrar com esse login e senha.');
+    }
+    closeModal();
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+async function removeBarberAccess(id) {
+  const b = (DATA?.barbers || []).find((x) => x.id === id);
+  if (!b || !confirm(`Remover o acesso de ${b.name}? Ele não vai mais conseguir entrar.`)) return;
+  try {
+    await api(`/api/barbers/${id}/login`, { method: 'DELETE' });
+    await loadData();
+  } catch (err) { alert(err.message); }
 }
 function fillApPhone() {
   const name = $('ap-client-name').value.trim().toLowerCase();

@@ -55,10 +55,12 @@ function uniqueSlug(name) {
 }
 
 // ---------- Sessões (tabela sessions, cookie httpOnly, 30 dias) ----------
-function createSession(accountId) {
+// A sessão carrega o papel: 'owner' (dono da barbearia) ou 'barber'
+// (barbeiro com acesso próprio) — e, no caso do barbeiro, o barber_id.
+function createSession(accountId, role = 'owner', barberId = null) {
   const token = crypto.randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-  db.prepare('INSERT INTO sessions (token, account_id, expires_at) VALUES (?, ?, ?)').run(token, accountId, expires);
+  db.prepare('INSERT INTO sessions (token, account_id, role, barber_id, expires_at) VALUES (?, ?, ?, ?, ?)').run(token, accountId, role, barberId, expires);
   return token;
 }
 function parseCookies(req) {
@@ -81,6 +83,22 @@ function auth(req, res, next) {
   if (!account) return res.status(401).json({ error: 'Conta não encontrada.' });
   req.account = account;
   req.sessionToken = token;
+  req.role = sess.role || 'owner';
+  if (req.role === 'barber') {
+    // O acesso do barbeiro só vale enquanto ele existir na Equipe e
+    // estiver ativo; se o dono o removeu, a sessão morre aqui.
+    const barber = db.prepare('SELECT id, name, commission, active FROM barbers WHERE id = ? AND account_id = ?').get(sess.barber_id, sess.account_id);
+    if (!barber || !barber.active) {
+      db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+      return res.status(401).json({ error: 'Acesso desativado. Fale com o dono da barbearia.' });
+    }
+    req.barber = barber;
+  }
+  next();
+}
+// Dono da barbearia apenas: barbeiro recebe 403 em todo o resto.
+function requireOwner(req, res, next) {
+  if (req.role !== 'owner') return res.status(403).json({ error: 'Acesso restrito ao dono da barbearia.' });
   next();
 }
 function setSessionCookie(res, token) {
@@ -118,6 +136,9 @@ app.post('/api/auth/signup', (req, res) => {
   if (db.prepare('SELECT 1 FROM accounts WHERE login = ?').get(norm)) {
     return res.status(409).json({ error: 'Já existe uma conta com esse e-mail ou celular.' });
   }
+  if (db.prepare('SELECT 1 FROM barber_logins WHERE login = ?').get(norm)) {
+    return res.status(409).json({ error: 'Esse e-mail ou celular já é o acesso de um barbeiro.' });
+  }
   const slug = uniqueSlug(name);
   const info = db.prepare(
     'INSERT INTO accounts (name, slug, login, password_hash, whatsapp) VALUES (?, ?, ?, ?, ?)'
@@ -131,13 +152,27 @@ app.post('/api/auth/signup', (req, res) => {
 app.post('/api/auth/login', (req, res) => {
   const { login, password } = req.body || {};
   const norm = normalizeLogin(login);
+  // Mesma tela de acesso: primeiro procura a conta da barbearia…
   const account = db.prepare('SELECT * FROM accounts WHERE login = ?').get(norm);
-  if (!account || !verifyPassword(String(password || ''), account.password_hash)) {
-    return res.status(401).json({ error: 'E-mail/celular ou senha incorretos.' });
+  if (account && verifyPassword(String(password || ''), account.password_hash)) {
+    const token = createSession(account.id, 'owner', null);
+    setSessionCookie(res, token);
+    return res.json({ ok: true, slug: account.slug, role: 'owner' });
   }
-  const token = createSession(account.id);
-  setSessionCookie(res, token);
-  res.json({ ok: true, slug: account.slug });
+  // …depois o acesso exclusivo de um barbeiro (login único no sistema,
+  // então não há ambiguidade entre conta e barbeiro).
+  const bl = db.prepare('SELECT * FROM barber_logins WHERE login = ?').get(norm);
+  if (bl && verifyPassword(String(password || ''), bl.password_hash)) {
+    const barber = db.prepare('SELECT id, name, active FROM barbers WHERE id = ? AND account_id = ?').get(bl.barber_id, bl.account_id);
+    if (!barber || !barber.active) {
+      return res.status(401).json({ error: 'Acesso desativado. Fale com o dono da barbearia.' });
+    }
+    const token = createSession(bl.account_id, 'barber', bl.barber_id);
+    setSessionCookie(res, token);
+    const acc = db.prepare('SELECT slug FROM accounts WHERE id = ?').get(bl.account_id);
+    return res.json({ ok: true, slug: acc.slug, role: 'barber', barber: { id: barber.id, name: barber.name } });
+  }
+  return res.status(401).json({ error: 'E-mail/celular ou senha incorretos.' });
 });
 
 app.post('/api/auth/logout', auth, (req, res) => {
@@ -146,35 +181,70 @@ app.post('/api/auth/logout', auth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/auth/me', auth, (req, res) => res.json({ account: req.account }));
+app.get('/api/auth/me', auth, (req, res) => {
+  if (req.role === 'barber') {
+    // O barbeiro não vê o login, o WhatsApp nem a logomarca da conta.
+    return res.json({
+      role: 'barber',
+      account: { id: req.account.id, name: req.account.name, slug: req.account.slug },
+      barber: req.barber,
+    });
+  }
+  res.json({ role: 'owner', account: req.account });
+});
 
 app.put('/api/auth/password', auth, (req, res) => {
   const { current, next } = req.body || {};
+  if (!next || next.length < 6) return res.status(400).json({ error: 'A nova senha precisa ter pelo menos 6 caracteres.' });
+  if (req.role === 'barber') {
+    // O barbeiro troca a senha do próprio acesso (não a da barbearia).
+    const bl = db.prepare('SELECT * FROM barber_logins WHERE barber_id = ? AND account_id = ?').get(req.barber.id, req.account.id);
+    if (!bl || !verifyPassword(String(current || ''), bl.password_hash)) {
+      return res.status(401).json({ error: 'Senha atual incorreta.' });
+    }
+    db.prepare('UPDATE barber_logins SET password_hash = ? WHERE id = ?').run(hashPassword(next), bl.id);
+    return res.json({ ok: true });
+  }
   const account = db.prepare('SELECT * FROM accounts WHERE id = ?').get(req.account.id);
   if (!verifyPassword(String(current || ''), account.password_hash)) {
     return res.status(401).json({ error: 'Senha atual incorreta.' });
   }
-  if (!next || next.length < 6) return res.status(400).json({ error: 'A nova senha precisa ter pelo menos 6 caracteres.' });
   db.prepare('UPDATE accounts SET password_hash = ? WHERE id = ?').run(hashPassword(next), req.account.id);
   res.json({ ok: true });
 });
 
 // ============================== DADOS DA CONTA ==============================
 // Tudo filtrado por account_id: uma conta nunca vê dados de outra.
+// O barbeiro vê SÓ os próprios agendamentos e o próprio cadastro —
+// nada de clientes, serviços, caixa, transações ou outros barbeiros.
 app.get('/api/data', auth, (req, res) => {
   const id = req.account.id;
   const q = (sql) => db.prepare(sql).all(id);
-  res.json({
-    account: req.account,
-    services: q('SELECT * FROM services WHERE account_id = ? ORDER BY name'),
-    barbers: q('SELECT * FROM barbers WHERE account_id = ? ORDER BY name'),
-    clients: q('SELECT * FROM clients WHERE account_id = ? ORDER BY name'),
-    appointments: q(`SELECT a.*, c.name AS client_name, c.phone AS client_phone,
+  const appts = (where, params) => db.prepare(`SELECT a.*, c.name AS client_name, c.phone AS client_phone,
       s.name AS service_name, s.price AS service_price, b.name AS barber_name
       FROM appointments a JOIN clients c ON c.id = a.client_id
       JOIN services s ON s.id = a.service_id
       LEFT JOIN barbers b ON b.id = a.barber_id
-      WHERE a.account_id = ? ORDER BY a.date DESC, a.time DESC`),
+      WHERE a.account_id = ? ${where} ORDER BY a.date DESC, a.time DESC`).all(id, ...params);
+  if (req.role === 'barber') {
+    return res.json({
+      account: { id: req.account.id, name: req.account.name, slug: req.account.slug },
+      services: [],
+      barbers: [req.barber],
+      clients: [],
+      appointments: appts('AND a.barber_id = ?', [req.barber.id]),
+      transactions: [],
+    });
+  }
+  res.json({
+    account: req.account,
+    services: q('SELECT * FROM services WHERE account_id = ? ORDER BY name'),
+    // access_login: e-mail/celular do acesso exclusivo do barbeiro (null = sem acesso).
+    barbers: db.prepare(`SELECT b.*, bl.login AS access_login FROM barbers b
+      LEFT JOIN barber_logins bl ON bl.barber_id = b.id
+      WHERE b.account_id = ? ORDER BY b.name`).all(id),
+    clients: q('SELECT * FROM clients WHERE account_id = ? ORDER BY name'),
+    appointments: appts('', []),
     transactions: q('SELECT * FROM transactions WHERE account_id = ? ORDER BY date DESC, id DESC'),
   });
 });
@@ -207,18 +277,81 @@ const barbersApi = crud('barbers', ['name', 'commission', 'active']);
 const clientsApi = crud('clients', ['name', 'phone']);
 const transactionsApi = crud('transactions', ['type', 'description', 'amount', 'date', 'category']);
 
-app.post('/api/services', auth, servicesApi.create);
-app.put('/api/services/:id', auth, servicesApi.update);
-app.delete('/api/services/:id', auth, servicesApi.remove);
-app.post('/api/barbers', auth, barbersApi.create);
-app.put('/api/barbers/:id', auth, barbersApi.update);
-app.delete('/api/barbers/:id', auth, barbersApi.remove);
-app.post('/api/clients', auth, clientsApi.create);
-app.put('/api/clients/:id', auth, clientsApi.update);
-app.delete('/api/clients/:id', auth, clientsApi.remove);
-app.post('/api/transactions', auth, transactionsApi.create);
-app.put('/api/transactions/:id', auth, transactionsApi.update);
-app.delete('/api/transactions/:id', auth, transactionsApi.remove);
+app.post('/api/services', auth, requireOwner, servicesApi.create);
+app.put('/api/services/:id', auth, requireOwner, servicesApi.update);
+app.delete('/api/services/:id', auth, requireOwner, servicesApi.remove);
+app.post('/api/barbers', auth, requireOwner, barbersApi.create);
+app.put('/api/barbers/:id', auth, requireOwner, barbersApi.update);
+app.post('/api/clients', auth, requireOwner, clientsApi.create);
+app.put('/api/clients/:id', auth, requireOwner, clientsApi.update);
+app.delete('/api/clients/:id', auth, requireOwner, clientsApi.remove);
+app.post('/api/transactions', auth, requireOwner, transactionsApi.create);
+app.put('/api/transactions/:id', auth, requireOwner, transactionsApi.update);
+app.delete('/api/transactions/:id', auth, requireOwner, transactionsApi.remove);
+
+// Excluir barbeiro: o acesso dele é removido primeiro (login e sessões),
+// então ele já não entra mais mesmo que a exclusão do cadastro trave.
+// O cadastro só é excluído se não houver agendamentos vinculados a ele
+// (a chave estrangeira impede apagar e perder o histórico).
+app.delete('/api/barbers/:id', auth, requireOwner, (req, res) => {
+  const barber = db.prepare('SELECT id FROM barbers WHERE id = ? AND account_id = ?').get(req.params.id, req.account.id);
+  if (!barber) return res.status(404).json({ error: 'Não encontrado.' });
+  db.prepare('DELETE FROM barber_logins WHERE barber_id = ? AND account_id = ?').run(barber.id, req.account.id);
+  db.prepare('DELETE FROM sessions WHERE barber_id = ? AND account_id = ?').run(barber.id, req.account.id);
+  try {
+    db.prepare('DELETE FROM barbers WHERE id = ? AND account_id = ?').run(barber.id, req.account.id);
+  } catch (e) {
+    if (String(e.message || '').includes('FOREIGN KEY')) {
+      return res.status(400).json({ error: 'O acesso do barbeiro foi removido, mas o cadastro não pode ser excluído porque ele tem agendamentos.' });
+    }
+    throw e;
+  }
+  res.json({ ok: true });
+});
+
+// ---------- Acesso exclusivo do barbeiro (só o dono gerencia) ----------
+// Login único em todo o sistema: não pode repetir o login de outra
+// conta de barbearia nem o acesso de outro barbeiro. Senha com hash
+// scrypt, igual à da conta — nunca em texto.
+app.post('/api/barbers/:id/login', auth, requireOwner, (req, res) => {
+  const { login, password } = req.body || {};
+  if (!isValidLogin(login)) return res.status(400).json({ error: 'Informe um e-mail válido ou um celular com DDD.' });
+  if (!password || password.length < 6) return res.status(400).json({ error: 'A senha precisa ter pelo menos 6 caracteres.' });
+  const barber = db.prepare('SELECT id FROM barbers WHERE id = ? AND account_id = ?').get(req.params.id, req.account.id);
+  if (!barber) return res.status(404).json({ error: 'Barbeiro não encontrado.' });
+  if (db.prepare('SELECT 1 FROM barber_logins WHERE barber_id = ?').get(barber.id)) {
+    return res.status(409).json({ error: 'Esse barbeiro já tem um acesso. Use "Trocar senha" para mudar a senha.' });
+  }
+  const norm = normalizeLogin(login);
+  if (db.prepare('SELECT 1 FROM accounts WHERE login = ?').get(norm)) {
+    return res.status(409).json({ error: 'Esse e-mail ou celular já é o login de uma conta de barbearia.' });
+  }
+  if (db.prepare('SELECT 1 FROM barber_logins WHERE login = ?').get(norm)) {
+    return res.status(409).json({ error: 'Já existe um acesso de barbeiro com esse e-mail ou celular.' });
+  }
+  db.prepare('INSERT INTO barber_logins (account_id, barber_id, login, password_hash) VALUES (?, ?, ?, ?)')
+    .run(req.account.id, barber.id, norm, hashPassword(password));
+  res.status(201).json({ ok: true });
+});
+
+app.put('/api/barbers/:id/login', auth, requireOwner, (req, res) => {
+  const { password } = req.body || {};
+  if (!password || password.length < 6) return res.status(400).json({ error: 'A nova senha precisa ter pelo menos 6 caracteres.' });
+  const bl = db.prepare(`SELECT bl.id FROM barber_logins bl JOIN barbers b ON b.id = bl.barber_id
+    WHERE bl.barber_id = ? AND bl.account_id = ?`).get(req.params.id, req.account.id);
+  if (!bl) return res.status(404).json({ error: 'Esse barbeiro não tem acesso. Crie um acesso primeiro.' });
+  db.prepare('UPDATE barber_logins SET password_hash = ? WHERE id = ?').run(hashPassword(password), bl.id);
+  res.json({ ok: true });
+});
+
+app.delete('/api/barbers/:id/login', auth, requireOwner, (req, res) => {
+  const bl = db.prepare(`SELECT bl.id, bl.barber_id FROM barber_logins bl JOIN barbers b ON b.id = bl.barber_id
+    WHERE bl.barber_id = ? AND bl.account_id = ?`).get(req.params.id, req.account.id);
+  if (!bl) return res.status(404).json({ error: 'Esse barbeiro não tem acesso.' });
+  db.prepare('DELETE FROM barber_logins WHERE id = ?').run(bl.id);
+  db.prepare('DELETE FROM sessions WHERE barber_id = ? AND account_id = ?').run(bl.barber_id, req.account.id);
+  res.json({ ok: true });
+});
 
 // Agendamentos (criação pelo painel; cliente agenda pela rota pública).
 // O painel pode enviar client_id (legado) ou client_name + client_phone:
@@ -256,7 +389,7 @@ function resolveClient(accountId, body) {
   return { id: info.lastInsertRowid };
 }
 
-app.post('/api/appointments', auth, (req, res) => {
+app.post('/api/appointments', auth, requireOwner, (req, res) => {
   const { service_id, barber_id, date, time, status, notes } = req.body || {};
   if (!service_id || !date || !time) return res.status(400).json({ error: 'Serviço, data e hora são obrigatórios.' });
   const resolved = resolveClient(req.account.id, req.body || {});
@@ -277,19 +410,26 @@ app.put('/api/appointments/:id/status', auth, (req, res) => {
   const { status } = req.body || {};
   const valid = ['agendado', 'confirmado', 'concluído', 'faltou', 'cancelado'];
   if (!valid.includes(status)) return res.status(400).json({ error: 'Status inválido.' });
+  if (req.role === 'barber') {
+    // O barbeiro só muda o status dos PRÓPRIOS agendamentos.
+    // Sem barbeiro definido não é dele; de outro barbeiro, também não.
+    const appt = db.prepare('SELECT id, barber_id FROM appointments WHERE id = ? AND account_id = ?').get(req.params.id, req.account.id);
+    if (!appt) return res.status(404).json({ error: 'Agendamento não encontrado.' });
+    if (appt.barber_id !== req.barber.id) return res.status(403).json({ error: 'Esse agendamento não é seu.' });
+  }
   const info = db.prepare('UPDATE appointments SET status = ? WHERE id = ? AND account_id = ?').run(status, req.params.id, req.account.id);
   if (!info.changes) return res.status(404).json({ error: 'Agendamento não encontrado.' });
   res.json({ ok: true });
 });
 
-app.delete('/api/appointments/:id', auth, (req, res) => {
+app.delete('/api/appointments/:id', auth, requireOwner, (req, res) => {
   const info = db.prepare('DELETE FROM appointments WHERE id = ? AND account_id = ?').run(req.params.id, req.account.id);
   if (!info.changes) return res.status(404).json({ error: 'Agendamento não encontrado.' });
   res.json({ ok: true });
 });
 
 // Ajustes da barbearia (nome, WhatsApp, logomarca em base64)
-app.put('/api/settings', auth, (req, res) => {
+app.put('/api/settings', auth, requireOwner, (req, res) => {
   const { name, whatsapp, logo } = req.body || {};
   if (name !== undefined && !String(name).trim()) return res.status(400).json({ error: 'Informe o nome da barbearia.' });
   if (logo !== undefined && logo && logo.length > 2_000_000) return res.status(400).json({ error: 'A logomarca é muito grande (máx. ~1,5 MB).' });

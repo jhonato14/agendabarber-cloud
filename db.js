@@ -27,6 +27,20 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 
+-- Acesso exclusivo por barbeiro: cada barbeiro da Equipe pode ter um
+-- login próprio (e-mail ou celular) com senha. O login vale só para ver
+-- a agenda dele e a comissão dele — o papel é guardado na sessão.
+CREATE TABLE IF NOT EXISTS barber_logins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  barber_id INTEGER NOT NULL REFERENCES barbers(id) ON DELETE CASCADE,
+  login TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(account_id, login),
+  UNIQUE(barber_id)
+);
+
 CREATE TABLE IF NOT EXISTS services (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -100,6 +114,18 @@ if (_phoneCol && _phoneCol.notnull === 1) {
     ALTER TABLE clients_new RENAME TO clients;
   `);
   db.exec('PRAGMA foreign_keys = ON');
+}
+
+// Migração: a sessão passa a carregar o papel de quem entrou
+// ('owner' = dono da barbearia, 'barber' = barbeiro com acesso próprio)
+// e, no caso do barbeiro, o id dele. Sessões antigas continuam valendo
+// como dono (valor padrão). SQL padrão, sem truque de SQLite.
+const _sessCols = db.prepare("SELECT name FROM pragma_table_info('sessions')").all().map((r) => r.name);
+if (!_sessCols.includes('role')) {
+  db.exec("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'");
+}
+if (!_sessCols.includes('barber_id')) {
+  db.exec('ALTER TABLE sessions ADD COLUMN barber_id INTEGER');
 }
 
 const DEFAULT_SERVICES = [
