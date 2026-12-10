@@ -165,6 +165,23 @@ async function runTests(base) {
   r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Outro', phone: '85955554444', service_id: degrade.id, barber_id: joaoId, date, time: '17:00' });
   check('reserva no mesmo horário/barbeiro -> 409', r.status === 409, `status ${r.status}`);
 
+  // Regressão: reserva pública SEM preferência (barbeiro NULL).
+  // O Postgres real rejeita `? IS NULL` sem contexto de tipo
+  // ("could not determine data type of parameter $5") e o agendamento
+  // quebrava com erro 500; o pg-mem é tolerante e não detectou.
+  // Sem preferência, o conflito usa `barber_id IS NULL` sem parâmetro.
+  r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Sem Pref 1', phone: '85966667777', service_id: degrade.id, date, time: '18:00' });
+  check('reserva pública sem preferência -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Sem Pref 2', phone: '85966668888', service_id: degrade.id, date, time: '18:00' });
+  check('segunda reserva sem preferência no mesmo horário -> 201 (outro barbeiro livre)', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Sem Pref 3', phone: '85966669999', service_id: degrade.id, date, time: '18:00' });
+  check('terceira reserva sem preferência -> 201 (sem barbeiro livre, fica sem barbeiro)', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Sem Pref 4', phone: '85966660000', service_id: degrade.id, date, time: '18:00' });
+  check('quarta reserva sem preferência no mesmo horário -> 409 (conflito com barbeiro NULL)', r.status === 409, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const at18 = (r.data.appointments || []).filter((a) => a.date === date && a.time === '18:00');
+  check('três agendamentos às 18:00: João, Maria e um sem barbeiro', at18.length === 3 && at18.filter((a) => a.barber_id === joaoId).length === 1 && at18.filter((a) => a.barber_id === mariaId).length === 1 && at18.filter((a) => a.barber_id === null || a.barber_id === undefined).length === 1, JSON.stringify(at18.map((a) => a.barber_id)));
+
   r = await api(base, 'GET', `/api/public/${slugA}/appointments?phone=85977776666`);
   check('Meus agendamentos lista a reserva pública', r.status === 200 && r.data.appointments.length === 1 && r.data.appointments[0].id === pubApptId, `status ${r.status} ${JSON.stringify(r.data)}`);
   check('Meus agendamentos não expõe o telefone', r.data.appointments[0] && !('phone' in r.data.appointments[0]) && !('client_phone' in r.data.appointments[0]), JSON.stringify(r.data.appointments[0]));

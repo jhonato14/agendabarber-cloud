@@ -91,7 +91,13 @@ em memória (`pg-mem`, sem precisar de banco real) e contra o
 SQLite local. Cobre cadastro/login de dono e de barbeiro,
 permissões do barbeiro, agendamento sem cadastrar o cliente antes,
 agendamento público, cancelamento pelo link e isolamento entre
-barbearias.
+barbearias. Um terceiro passo (`test-postgres-real.js`) roda a mesma
+suíte contra um Postgres de verdade quando `DATABASE_URL` estiver
+definida (banco vazio) — e pula sem falhar quando não estiver.
+O pg-mem NÃO reproduz erros do Postgres real, como o `? IS NULL`
+sem contexto de tipo que quebrou o agendamento público no ar;
+por isso, antes de um deploy com mudança de SQL, vale rodar a
+suíte contra um Postgres real.
 
 ## Deploy
 

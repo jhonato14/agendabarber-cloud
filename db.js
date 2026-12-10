@@ -136,6 +136,16 @@ function createPgBackend(pool) {
   const ready = (async () => {
     await pool.query(PG_SCHEMA);
   })();
+  // Erros de consulta carregam o SQL (só o texto, com $1... — sem
+  // valores) para o log do servidor dizer qual consulta falhou.
+  async function q(pgSql, params) {
+    try {
+      return await pool.query(pgSql, params);
+    } catch (err) {
+      err.sql = pgSql;
+      throw err;
+    }
+  }
   return {
     kind: 'postgres',
     ready,
@@ -143,25 +153,25 @@ function createPgBackend(pool) {
       const pgSql = toPg(sql);
       return {
         get: async (...params) => {
-          const r = await pool.query(pgSql, params);
+          const r = await q(pgSql, params);
           return r.rows[0];
         },
         all: async (...params) => {
-          const r = await pool.query(pgSql, params);
+          const r = await q(pgSql, params);
           return r.rows;
         },
         run: async (...params) => {
           // O app lê lastInsertRowid depois de INSERT; no Postgres
           // isso vem de RETURNING id. Só vale para as tabelas com
           // coluna id (sessions tem token como chave e não tem id).
-          let q = pgSql;
+          let sql = pgSql;
           let returning = false;
-          const m = /^\s*insert\s+into\s+"?(\w+)/i.exec(q);
-          if (m && ['accounts', 'services', 'barbers', 'barber_logins', 'clients', 'appointments', 'transactions'].includes(m[1].toLowerCase()) && !/returning\b/i.test(q)) {
-            q += ' RETURNING id';
+          const m = /^\s*insert\s+into\s+"?(\w+)/i.exec(sql);
+          if (m && ['accounts', 'services', 'barbers', 'barber_logins', 'clients', 'appointments', 'transactions'].includes(m[1].toLowerCase()) && !/returning\b/i.test(sql)) {
+            sql += ' RETURNING id';
             returning = true;
           }
-          const r = await pool.query(q, params);
+          const r = await q(sql, params);
           return {
             lastInsertRowid: returning && r.rows[0] ? r.rows[0].id : undefined,
             changes: r.rowCount,
@@ -302,13 +312,17 @@ CREATE TABLE IF NOT EXISTS transactions (
     ready: Promise.resolve(),
     prepare(sql) {
       const stmt = db.prepare(sql);
+      // Como no Postgres: erros carregam o SQL (sem valores) para o log.
+      const wrap = (fn) => async (...params) => {
+        try { return await fn(...params); } catch (err) { err.sql = sql; throw err; }
+      };
       return {
-        get: async (...params) => stmt.get(...params),
-        all: async (...params) => stmt.all(...params),
-        run: async (...params) => {
+        get: wrap((...params) => stmt.get(...params)),
+        all: wrap((...params) => stmt.all(...params)),
+        run: wrap((...params) => {
           const info = stmt.run(...params);
           return { lastInsertRowid: info.lastInsertRowid, changes: info.changes };
-        },
+        }),
       };
     },
     close: async () => { db.close(); },

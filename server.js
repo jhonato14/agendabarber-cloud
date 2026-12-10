@@ -404,12 +404,18 @@ app.post('/api/appointments', ah(auth), requireOwner, ah(async (req, res) => {
   const resolved = await resolveClient(req.account.id, req.body || {});
   if (resolved.error) return res.status(400).json({ error: resolved.error });
   const client_id = resolved.id;
-  // `barber_id IS ?` não existe no Postgres (IS só aceita NULL
-  // literal); a forma abaixo vale nos dois bancos e casa NULL com NULL.
+  // Conflito de horário: casa barbeiro com barbeiro e NULL com NULL.
+  // O Postgres real rejeita `? IS NULL` sem contexto de tipo
+  // ("could not determine data type of parameter $5"), então o
+  // predicado é montado conforme o valor: com parâmetro só quando
+  // há barbeiro; sem barbeiro, `barber_id IS NULL` sem parâmetro.
+  // Vale nos dois bancos (Postgres e SQLite).
   const barberId = barber_id || null;
+  const barberCond = barberId ? 'barber_id = ?' : 'barber_id IS NULL';
+  const barberArgs = barberId ? [barberId] : [];
   const busy = await db.prepare(
-    `SELECT 1 FROM appointments WHERE account_id = ? AND date = ? AND time = ? AND (barber_id = ? OR (barber_id IS NULL AND ? IS NULL)) AND status NOT IN ('cancelado','faltou')`
-  ).get(req.account.id, date, time, barberId, barberId);
+    `SELECT 1 FROM appointments WHERE account_id = ? AND date = ? AND time = ? AND ${barberCond} AND status NOT IN ('cancelado','faltou')`
+  ).get(req.account.id, date, time, ...barberArgs);
   if (busy && barber_id) return res.status(409).json({ error: 'Esse barbeiro já tem um agendamento nesse horário.' });
   const info = await db.prepare(
     `INSERT INTO appointments (account_id, client_id, service_id, barber_id, date, time, status, notes)
@@ -517,8 +523,8 @@ app.post('/api/public/:slug/book', ah(async (req, res) => {
     if (!b) return res.status(400).json({ error: 'Barbeiro inválido.' });
   }
   const taken = await db.prepare(
-    `SELECT 1 FROM appointments WHERE account_id = ? AND date = ? AND time = ? AND (barber_id = ? OR (barber_id IS NULL AND ? IS NULL)) AND status NOT IN ('cancelado','faltou')`
-  ).get(account.id, date, time, barberId, barberId);
+    `SELECT 1 FROM appointments WHERE account_id = ? AND date = ? AND time = ? AND ${barberId ? 'barber_id = ?' : 'barber_id IS NULL'} AND status NOT IN ('cancelado','faltou')`
+  ).get(account.id, date, time, ...(barberId ? [barberId] : []));
   if (taken) return res.status(409).json({ error: 'Esse horário acabou de ser ocupado. Escolha outro.' });
   if (!barberId) {
     // sem preferência: escolhe o primeiro barbeiro livre nesse horário
@@ -612,9 +618,14 @@ app.get('/agendar/:slug', (req, res) => {
 app.get('/health', (req, res) => res.json({ ok: true }));
 
 // Erros de rotas async (ex.: banco fora) chegam aqui com JSON,
-// em vez de derrubar a requisição sem resposta.
+// em vez de derrubar a requisição sem resposta. O log inclui a rota
+// e a consulta (só o texto, sem valores) para o diagnóstico não
+// ficar cego, como aconteceu com o erro de agendamento.
 app.use((err, req, res, next) => {
-  console.error('[erro]', err && err.message ? err.message : err);
+  const msg = err && err.message ? err.message : String(err);
+  const sql = err && err.sql ? ` | sql: ${err.sql}` : '';
+  console.error('[erro]', req.method, req.path, '-', msg + sql);
+  if (err && err.stack) console.error(err.stack);
   res.status(500).json({ error: 'Erro interno. Tente novamente.' });
 });
 
