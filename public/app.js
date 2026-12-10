@@ -79,6 +79,24 @@ function go(sec) {
   renderAll();
 }
 
+// ---------- Indicativo de rolagem lateral nas tabelas ----------
+// Mostra o degradê e o aviso "Arraste para o lado" só quando a tabela
+// realmente transborda; o degradê some quando chega ao fim da rolagem.
+function markScrollables() {
+  document.querySelectorAll('.scrollwrap').forEach((w) => {
+    const sc = w.querySelector('.scroller');
+    if (!sc) return;
+    if (!sc.dataset.scrollInit) {
+      sc.dataset.scrollInit = '1';
+      sc.addEventListener('scroll', markScrollables, { passive: true });
+    }
+    const over = sc.scrollWidth > sc.clientWidth + 4;
+    w.classList.toggle('overflows', over);
+    w.classList.toggle('at-end', sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 4);
+  });
+}
+window.addEventListener('resize', markScrollables);
+
 // ---------- Link de agendamento ----------
 function bookingUrl() { return `${location.origin}/agendar/${DATA.account.slug}`; }
 function linkBlockHTML() {
@@ -257,9 +275,9 @@ function renderAll() {
         <div class="stat"><b>${BRL(commOf(myDone))}</b><span>Comissão de ${esc(me.name)} no total</span></div>
       </div>
       <h3 style="margin:16px 0 8px">Seus atendimentos concluídos</h3>
-      ${myDone.length ? `<table><thead><tr><th>Data</th><th>Cliente</th><th>Serviço</th><th>Valor</th><th>Comissão de ${esc(me.name)}</th></tr></thead><tbody>${
+      ${myDone.length ? `<div class="scrollwrap"><div class="scroller"><table><thead><tr><th>Data</th><th>Cliente</th><th>Serviço</th><th>Valor</th><th>Comissão de ${esc(me.name)}</th></tr></thead><tbody>${
         myDone.sort((x, y) => (y.date + y.time).localeCompare(x.date + x.time)).map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.client_name)}</td><td>${esc(x.service_name)}</td><td>${BRL(x.service_price)}</td><td>${BRL(x.service_price * me.commission / 100)}</td></tr>`).join('')
-      }</tbody></table>` : '<p class="muted">Nenhum atendimento concluído ainda.</p>'}`;
+      }</tbody></table></div><div class="swipe-hint">Arraste para o lado →</div></div>` : '<p class="muted">Nenhum atendimento concluído ainda.</p>'}`;
   }
 
   // Ajustes
@@ -268,6 +286,7 @@ function renderAll() {
   $('account-info').textContent = a.login ? `Logado como ${a.login} — link da sua barbearia: ${bookingUrl()}` : '';
   $('logo-preview').innerHTML = a.logo ? `<img class="logoimg" src="${a.logo}" alt="Logomarca atual">` : '';
   logoData = null;
+  markScrollables();
 }
 
 // ---------- Ações ----------

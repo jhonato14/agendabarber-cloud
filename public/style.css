@@ -58,8 +58,20 @@ img{max-width:100%}
 .b-cancelado{background:#f3f4f6;color:#6b7280}
 
 /* Tabelas rolam por dentro do cartão, nunca a página */
-#today-list,#agenda-list,#clients-list,#services-list,#team-list,#tx-list,#report{overflow-x:auto}
+.scroller{overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--gold) #ece5cd}
+.scroller::-webkit-scrollbar{height:6px}
+.scroller::-webkit-scrollbar-track{background:#f0ead6;border-radius:3px}
+.scroller::-webkit-scrollbar-thumb{background:var(--gold);border-radius:3px}
 table{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}
+
+/* Indicativo de rolagem lateral: degradê na borda direita + aviso.
+   O degradê some quando chega ao fim (classe .at-end, via JS) e o aviso
+   só aparece quando o conteúdo realmente transborda (.overflows, via JS). */
+.scrollwrap{position:relative}
+.scrollwrap::after{content:"";position:absolute;top:0;right:0;bottom:32px;width:38px;pointer-events:none;background:linear-gradient(to left,rgba(255,255,255,.96),rgba(255,255,255,0));opacity:0;transition:opacity .2s}
+.scrollwrap.overflows:not(.at-end)::after{opacity:1}
+.swipe-hint{display:none;height:26px;padding-top:6px;box-sizing:border-box;font-size:12px;font-weight:700;color:var(--gold-strong);white-space:nowrap}
+.scrollwrap.overflows .swipe-hint{display:block}
 th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{color:var(--muted);font-size:12px;text-transform:uppercase}
 
