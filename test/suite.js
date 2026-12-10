@@ -190,6 +190,12 @@ async function runTests(base) {
   r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Cliente Pub', phone: '(85) 97777-6666', service_id: degrade.id, barber_id: joaoId, date, time: '17:00' });
   check('reserva pública -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
   const pubApptId = r.data && r.data.id;
+  // Regressão do bug "agendamento novo não aparece no painel":
+  // o dado chega ao servidor — um GET /api/data logo após a reserva
+  // pública já tem que trazer o agendamento (o problema era a tela
+  // do painel não recarregar, não o banco).
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  check('GET /api/data após reserva pública já traz o agendamento', r.status === 200 && (r.data.appointments || []).some((a) => a.id === pubApptId), `status ${r.status} n=${r.data && r.data.appointments && r.data.appointments.length}`);
   r = await api(base, 'POST', `/api/public/${slugA}/book`, { client_name: 'Outro', phone: '85955554444', service_id: degrade.id, barber_id: joaoId, date, time: '17:00' });
   check('reserva no mesmo horário/barbeiro -> 409', r.status === 409, `status ${r.status}`);
 

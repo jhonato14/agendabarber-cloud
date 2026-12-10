@@ -227,6 +227,8 @@ app.put('/api/auth/password', ah(auth), ah(async (req, res) => {
 // O barbeiro vê SÓ os próprios agendamentos e o próprio cadastro —
 // nada de clientes, serviços, caixa, transações ou outros barbeiros.
 app.get('/api/data', ah(auth), ah(async (req, res) => {
+  // Nunca servir de cache: a agenda tem que refletir o banco agora.
+  res.set('Cache-Control', 'no-store');
   const id = req.account.id;
   const q = (sql) => db.prepare(sql).all(id);
   const appts = (where, params) => db.prepare(`SELECT a.*, c.name AS client_name, c.phone AS client_phone,

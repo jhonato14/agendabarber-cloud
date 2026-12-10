@@ -20,7 +20,10 @@ const barberAvatar = (b, cls) => b.photo
   : `<span class="avatar ${cls || ''}" aria-hidden="true">${esc(initials(b.name))}</span>`;
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  // cache: 'no-store' — a agenda nunca pode vir de cache do navegador:
+  // um agendamento novo feito pela página pública tem que aparecer
+  // no painel na próxima leitura, sem sair e entrar de novo.
+  const r = await fetch(path, { cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...opts });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'Erro na operação.');
   return j;
@@ -74,9 +77,45 @@ async function enter() {
   await loadData();
   if (j.role === 'barber') go('agenda');
 }
+let refreshing = false; // refresh em andamento (evita requisições em paralelo)
+let lastRefresh = 0;    // instante do último carregamento de dados
 async function loadData() {
   DATA = await api('/api/data');
+  lastRefresh = Date.now();
   renderAll();
+}
+
+// Recarrega os dados da conta do servidor e redesenha a tela.
+// Causa do bug: o painel só carregava os dados no login e depois de
+// ações feitas dentro dele. Um agendamento feito pela página pública
+// caía no banco, mas a tela continuava mostrando o DATA antigo —
+// só aparecia depois de sair e entrar de novo. Agora a agenda busca
+// os dados de novo sempre que é aberta, quando a janela volta ao
+// foco e a cada 30 s enquanto estiver aberta.
+async function refreshData() {
+  if (!ME || refreshing) return;
+  if (Date.now() - lastRefresh < 15000) return; // dados frescos: não busca de novo
+  refreshing = true;
+  try {
+    DATA = await api('/api/data');
+    lastRefresh = Date.now();
+    renderAll();
+  } catch (e) {
+    // Sem sessão ou sem rede: mantém os dados atuais na tela.
+  } finally {
+    refreshing = false;
+  }
+}
+// Refresh automático "seguro": não roda enquanto o usuário digita
+// em algum campo (para não apagar o que ele está escrevendo), nem
+// com um modal aberto, nem na aba Ajustes (onde os campos são
+// preenchidos a partir dos dados e seriam apagados).
+function autoRefresh() {
+  if (!DATA || !ME || SECTION === 'ajustes') return;
+  if ($('modal').classList.contains('on')) return;
+  const el = document.activeElement;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+  refreshData();
 }
 
 // ---------- Navegação ----------
@@ -86,6 +125,9 @@ function go(sec) {
   document.querySelectorAll('main section').forEach((s) => s.classList.toggle('hidden', s.id !== `sec-${sec}`));
   $('page-title').textContent = { home: 'Início', agenda: 'Agenda', clientes: 'Clientes', servicos: 'Serviços', equipe: 'Equipe', caixa: 'Caixa', relatorios: 'Relatórios', comissao: 'Minha comissão', ajustes: 'Ajustes' }[sec];
   renderAll();
+  // Ao abrir a Agenda, busca os dados de novo: agendamentos feitos
+  // pela página pública aparecem na hora, sem sair e entrar de novo.
+  if (sec === 'agenda') refreshData();
 }
 
 // ---------- Indicativo de rolagem lateral nas tabelas ----------
@@ -105,6 +147,15 @@ function markScrollables() {
   });
 }
 window.addEventListener('resize', markScrollables);
+
+// Agenda sempre atualizada: recarrega a cada 30 s enquanto a aba
+// Agenda estiver aberta e visível, e sempre que a janela voltar
+// ao foco ou ficar visível de novo (ex.: o dono volta do WhatsApp
+// ou da página de agendamento). O autoRefresh() protege digitação,
+// modal aberto e a aba Ajustes.
+setInterval(() => { if (SECTION === 'agenda' && document.visibilityState === 'visible') autoRefresh(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) autoRefresh(); });
+window.addEventListener('focus', autoRefresh);
 
 // ---------- Link de agendamento ----------
 function bookingUrl() { return `${location.origin}/agendar/${DATA.account.slug}`; }
