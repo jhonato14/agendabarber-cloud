@@ -11,10 +11,105 @@
 </head>
 <body>
 
+<!-- Página de vendas (quem não está logado) -->
+<div id="sales">
+  <header class="sales-top">
+    <div class="sales-top-in">
+      <div>
+        <div class="brand">Agenda<span>Barber</span></div>
+        <a class="brand-sig" href="https://www.instagram.com/ojhonato" target="_blank" rel="noopener">Ojhonato</a>
+      </div>
+      <button class="btn ghost sm" onclick="showAuth('login')">Entrar</button>
+    </div>
+    <div class="stripe"></div>
+  </header>
+
+  <section class="sales-hero">
+    <h1>Sua barbearia com a <span>agenda cheia</span>, sem papel e sem bagunça</h1>
+    <p>O AgendaBarber é o app de agendamento e gestão para barbearias: seus clientes agendam sozinhos pelo link e você controla tudo em um só lugar.</p>
+    <button class="btn gold" onclick="showAuth('signup')">Testar 7 dias grátis</button>
+    <p class="sales-seal">✓ 7 dias grátis &nbsp;•&nbsp; R$ 27/mês depois &nbsp;•&nbsp; cancele quando quiser</p>
+    <p style="margin-top:14px"><button class="linklike" style="color:#d9ab3c" onclick="showAuth('login')">Já tem conta? Entrar</button></p>
+  </section>
+
+  <section class="sales-wrap">
+    <h2>Tudo que sua barbearia precisa</h2>
+    <p class="sales-sub">Um só app para agendar, atender e acompanhar o dinheiro.</p>
+    <div class="sales-grid">
+      <div class="sales-feat"><div class="fic">📅</div><h3>Agenda online</h3><p>Horários organizados por dia e por barbeiro, sem papel e sem confusão.</p></div>
+      <div class="sales-feat"><div class="fic">🔗</div><h3>Página de agendamento do cliente</h3><p>Seu cliente escolhe serviço, barbeiro, dia e hora pelo link, sem baixar nada.</p></div>
+      <div class="sales-feat"><div class="fic">💈</div><h3>Equipe com comissões</h3><p>Cada barbeiro com login próprio e foto — só vê a própria agenda e a própria comissão.</p></div>
+      <div class="sales-feat"><div class="fic">💰</div><h3>Caixa e relatórios</h3><p>Entradas, saídas e faturamento do mês em um só lugar.</p></div>
+      <div class="sales-feat"><div class="fic">✂️</div><h3>Serviços e produtos</h3><p>Tabela de preços com serviços e produtos; venda extras no atendimento e some a comissão de cada produto.</p></div>
+      <div class="sales-feat"><div class="fic">💬</div><h3>Confirmação no WhatsApp</h3><p>Confirme e lembre o cliente no WhatsApp com a mensagem pronta.</p></div>
+      <div class="sales-feat"><div class="fic">🖼️</div><h3>Logomarca e foto dos barbeiros</h3><p>Sua logomarca no painel e a foto de cada barbeiro aparecendo na hora de agendar.</p></div>
+      <div class="sales-feat"><div class="fic">📱</div><h3>Funciona no celular</h3><p>Painel e agendamento cabem no celular, sem instalar aplicativo nenhum.</p></div>
+    </div>
+  </section>
+
+  <section class="sales-wrap" style="padding-top:0">
+    <h2>Como funciona</h2>
+    <p class="sales-sub">Em 3 passos você já está recebendo agendamentos.</p>
+    <div class="sales-steps">
+      <div class="sales-step"><span class="stepnum">1</span><h3>Crie sua conta</h3><p>Cadastre sua barbearia em 1 minuto, sem cartão.</p></div>
+      <div class="sales-step"><span class="stepnum">2</span><h3>Cadastre serviços e equipe</h3><p>Preços, barbeiros, comissões e sua logomarca.</p></div>
+      <div class="sales-step"><span class="stepnum">3</span><h3>Compartilhe o link</h3><p>Envie o link de agendamento aos clientes e receba os horários direto na agenda.</p></div>
+    </div>
+  </section>
+
+  <section class="sales-wrap" style="padding-top:0">
+    <h2>Preço simples</h2>
+    <p class="sales-sub">Sem taxa de instalação, sem fidelidade.</p>
+    <div class="sales-price">
+      <div class="card">
+        <div class="price">R$ 27<span>/mês</span></div>
+        <p style="margin:10px 0">7 dias grátis para testar tudo. Depois, só R$ 27 por mês. Cancele quando quiser.</p>
+        <p class="muted">Agenda e agendamento online • Equipe e comissões • Caixa e relatórios • Suporte no WhatsApp</p>
+        <button class="btn gold" style="width:100%;margin-top:16px" onclick="showAuth('signup')">Testar 7 dias grátis</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="sales-wrap" style="padding-top:0">
+    <h2>Dúvidas frequentes</h2>
+    <div class="sales-faq" style="margin-top:18px">
+      <details>
+        <summary>Preciso de cartão para testar?</summary>
+        <p>Não. Você cria a conta e testa 7 dias grátis, sem cartão. Só paga se quiser continuar depois do teste.</p>
+      </details>
+      <details>
+        <summary>Como meu cliente agenda?</summary>
+        <p>Pelo link de agendamento da sua barbearia: ele escolhe o serviço, o barbeiro, o dia e a hora, sem baixar aplicativo nenhum.</p>
+      </details>
+      <details>
+        <summary>E se eu pagar com outro e-mail?</summary>
+        <p>Pague com o mesmo e-mail do seu cadastro no app — é ele que identifica o pagamento e libera o acesso automaticamente. Com outro e-mail, a liberação é manual e pode demorar.</p>
+      </details>
+      <details>
+        <summary>Posso cancelar quando quiser?</summary>
+        <p>Sim. Você pode cancelar a assinatura quando quiser e continuar usando até o fim do período pago.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="sales-cta">
+    <h2>Pronto para lotar a agenda?</h2>
+    <p>Comece hoje os 7 dias grátis e veja sua barbearia organizada.</p>
+    <button class="btn gold" onclick="showAuth('signup')">Testar 7 dias grátis</button>
+    <p class="sales-seal">7 dias grátis • R$ 27/mês • cancele quando quiser</p>
+  </section>
+
+  <footer class="sales-foot">
+    <p style="margin-bottom:12px"><a class="btn" style="text-decoration:none" href="https://wa.me/5585992604568?text=Ol%C3%A1!%20Preciso%20de%20ajuda%20com%20o%20AgendaBarber." target="_blank" rel="noopener">Falar com o suporte no WhatsApp</a></p>
+    <p>AgendaBarber — <a href="https://www.instagram.com/ojhonato" target="_blank" rel="noopener">Ojhonato no Instagram</a></p>
+  </footer>
+</div>
+
 <!-- Tela de acesso -->
-<div id="auth" class="authwrap">
+<div id="auth" class="authwrap" style="display:none">
   <div class="authcard">
     <div class="stripe"></div>
+    <button class="linklike" onclick="showSales()">← Voltar para a página inicial</button>
     <h1>Agenda<span>Barber</span></h1>
     <a class="brand-sig" href="https://www.instagram.com/ojhonato" target="_blank" rel="noopener">Ojhonato</a>
     <p class="muted" style="text-align:center">Agendamento e gestão da sua barbearia na nuvem.</p>

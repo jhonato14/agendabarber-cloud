@@ -57,7 +57,23 @@ async function api(path, opts = {}) {
 function errBox(msg) { const e = $('auth-err'); e.textContent = msg; e.style.display = 'block'; $('auth-ok').style.display = 'none'; }
 function okBox(msg) { const e = $('auth-ok'); e.textContent = msg; e.style.display = 'block'; $('auth-err').style.display = 'none'; }
 
-// ---------- Acesso ----------
+// ---------- Página de vendas / acesso ----------
+// Quem não está logado vê a página de vendas; o acesso (login ou
+// cadastro) aparece quando clica em "Entrar" ou "Testar 7 dias
+// grátis". Quem já está logado cai direto no painel, como antes.
+function showAuth(tab) {
+  $('sales').style.display = 'none';
+  $('blocked').style.display = 'none';
+  $('auth').style.display = 'flex';
+  if (tab) showTab(tab);
+  window.scrollTo(0, 0);
+}
+function showSales() {
+  $('auth').style.display = 'none';
+  $('blocked').style.display = 'none';
+  $('sales').style.display = '';
+  window.scrollTo(0, 0);
+}
 function showTab(tab) {
   $('tab-login').classList.toggle('active', tab === 'login');
   $('tab-signup').classList.toggle('active', tab === 'signup');
@@ -91,6 +107,7 @@ async function doLogout() {
 async function enter() {
   const j = await api('/api/auth/me');
   ME = j;
+  $('sales').style.display = 'none';
   // Conta bloqueada (teste acabou e não pagou): mostra a tela de
   // bloqueio em vez do painel, com o botão de assinar.
   if (j.subscription && j.subscription.blocked) {
@@ -116,6 +133,7 @@ async function enter() {
 // automaticamente; com outro e-mail, a liberação é manual e demora.
 function showBlocked(j) {
   $('auth').style.display = 'none';
+  $('sales').style.display = 'none';
   $('layout').classList.remove('on');
   const pay = j.payment_url;
   const login = (j.account && j.account.login) || '';
@@ -889,6 +907,6 @@ async function loadAdminWebhooks() {
 
 // ---------- Início ----------
 (async () => {
-  try { await enter(); } catch (e) { /* sem sessão: fica na tela de acesso */ }
+  try { await enter(); } catch (e) { showSales(); /* sem sessão: fica na página de vendas */ }
   const d = $('tx-date'); if (d) d.value = todayStr();
 })();

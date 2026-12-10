@@ -204,3 +204,46 @@ body.barber .linkblock,body.barber .owner-only{display:none!important}
   .slotgrid{grid-template-columns:repeat(5,1fr)}
   #day-list{grid-template-columns:repeat(7,1fr)}
 }
+
+/* ---- Página de vendas (raiz, quem não está logado) ---- */
+.sales-top{background:var(--nav);color:#fff;position:sticky;top:0;z-index:40}
+.sales-top-in{max-width:960px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;padding:10px 16px 12px}
+.sales-top .brand{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.6rem;text-transform:uppercase;line-height:1}
+.sales-top .brand span{color:var(--gold-dark)}
+.sales-top .brand-sig{display:inline-block;background:#fff;color:#000;border-radius:999px;padding:2px 14px 5px;margin-top:2px}
+.sales-hero{background:var(--nav);color:#fff;text-align:center;padding:34px 16px 40px}
+.sales-hero h1{color:#fff;font-size:2.3rem;line-height:1.15;max-width:640px;margin:0 auto 12px}
+.sales-hero h1 span{color:var(--gold-dark)}
+.sales-hero p{color:#c9ccd1;max-width:560px;margin:0 auto 22px;font-size:1.05rem}
+.sales-hero .btn{font-size:1.05rem;padding:13px 26px}
+.sales-seal{margin-top:16px;color:#c9ccd1;font-size:14px;font-weight:600}
+.sales-wrap{max-width:960px;margin:0 auto;padding:34px 16px}
+.sales-wrap h2{text-align:center;font-size:1.7rem;margin-bottom:6px}
+.sales-sub{text-align:center;color:var(--muted);margin-bottom:22px}
+.sales-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.sales-feat{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+.sales-feat .fic{font-size:28px;line-height:1}
+.sales-feat h3{margin:8px 0 4px}
+.sales-feat p{color:var(--muted);font-size:14px}
+.sales-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.sales-step{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:18px;text-align:center}
+.sales-step .stepnum{margin-bottom:10px}
+.sales-price{max-width:520px;margin:0 auto}
+.sales-price .card{text-align:center;border:2px solid var(--gold)}
+.sales-price .price{font-family:"Barlow Condensed",Barlow,sans-serif;font-size:3rem;font-weight:700;line-height:1}
+.sales-price .price span{font-size:1.1rem;color:var(--muted)}
+.sales-faq{max-width:640px;margin:0 auto}
+.sales-faq details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px}
+.sales-faq summary{font-weight:700;cursor:pointer}
+.sales-faq p{color:var(--muted);margin-top:8px;font-size:14px}
+.sales-cta{background:var(--nav);color:#fff;text-align:center;padding:36px 16px}
+.sales-cta h2{color:#fff}
+.sales-cta p{color:#c9ccd1;margin:8px auto 20px;max-width:520px}
+.sales-foot{background:var(--nav);color:#c9ccd1;text-align:center;padding:18px 16px 26px;font-size:14px}
+.sales-foot a{color:var(--gold-dark)}
+.linklike{background:none;border:0;color:var(--gold-strong);font-weight:600;padding:0;margin-bottom:6px;cursor:pointer;text-align:left}
+@media(max-width:760px){
+  .sales-grid,.sales-steps{grid-template-columns:1fr}
+  .sales-hero h1{font-size:1.9rem}
+  .sales-hero{padding:26px 16px 32px}
+}
