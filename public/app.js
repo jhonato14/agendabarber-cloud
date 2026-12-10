@@ -3,12 +3,21 @@ let DATA = null;       // dados da conta logada
 let ME = null;         // quem entrou: { role: 'owner' | 'barber', account, barber? }
 let SECTION = 'home';
 let logoData = null;
+let barberPhotoStatus = {}; // mensagens do upload de foto, por barbeiro: { msg, color }
 
 const $ = (id) => document.getElementById(id);
 const BRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const todayStr = () => { const d = new Date(); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Iniciais do nome (para o círculo quando o barbeiro não tem foto).
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+// Avatar do barbeiro: foto em círculo grande e visível, ou círculo com
+// as iniciais quando não há foto. O tamanho padrão (64px) é o da lista
+// da Equipe; na página pública usa-se a variante maior (.lg, 72px).
+const barberAvatar = (b, cls) => b.photo
+  ? `<img class="avatar ${cls || ''}" src="${b.photo}" alt="Foto de ${esc(b.name)}">`
+  : `<span class="avatar ${cls || ''}" aria-hidden="true">${esc(initials(b.name))}</span>`;
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
@@ -206,12 +215,22 @@ function renderAll() {
 
   // Equipe: cada barbeiro pode ter um acesso exclusivo (só agenda e
   // comissão dele). O dono cria o acesso, troca a senha ou remove.
-  $('team-list').innerHTML = DATA.barbers.length ? `<table><thead><tr><th>Barbeiro</th><th>Comissão</th><th>Acesso</th><th>Ativo</th><th></th></tr></thead><tbody>${
-    DATA.barbers.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.commission}%</td><td>${b.access_login ? esc(b.access_login) : '<span class="muted">Sem acesso</span>'}</td><td>${b.active ? 'Sim' : 'Não'}</td><td><div class="row">${
+  // A foto do barbeiro aparece em círculo grande e visível, com
+  // botão para trocar e remover — ela aparece para o cliente na
+  // escolha do barbeiro, na página de agendamento.
+  $('team-list').innerHTML = DATA.barbers.length ? `<table><thead><tr><th>Foto</th><th>Barbeiro</th><th>Comissão</th><th>Acesso</th><th>Ativo</th><th></th></tr></thead><tbody>${
+    DATA.barbers.map((b) => {
+      const st = barberPhotoStatus[b.id];
+      return `<tr><td><div class="avatar-cell">${barberAvatar(b)}
+        <div class="row"><button class="btn sm" onclick="$('bp-${b.id}').click()">Trocar foto</button>${b.photo ? `<button class="btn sm ghost" onclick="removeBarberPhoto(${b.id})">Remover</button>` : ''}</div>
+        <input type="file" accept="image/*" id="bp-${b.id}" style="display:none" onchange="previewBarberPhoto(event, ${b.id})">
+        <div class="muted" id="bps-${b.id}"${st && st.color ? ` style="color:${st.color}"` : ''}>${st ? esc(st.msg) : ''}</div>
+      </div></td><td>${esc(b.name)}</td><td>${b.commission}%</td><td>${b.access_login ? esc(b.access_login) : '<span class="muted">Sem acesso</span>'}</td><td>${b.active ? 'Sim' : 'Não'}</td><td><div class="row">${
       b.access_login
         ? `<button class="btn sm" onclick="openBarberAccess(${b.id}, true)">Trocar senha</button><button class="btn sm ghost" onclick="removeBarberAccess(${b.id})">Remover acesso</button>`
         : `<button class="btn sm" onclick="openBarberAccess(${b.id}, false)">Criar acesso</button>`
-    }<button class="btn sm danger" onclick="delItem('barbers',${b.id})">Excluir</button></div></td></tr>`).join('')
+    }<button class="btn sm danger" onclick="delItem('barbers',${b.id})">Excluir</button></div></td></tr>`;
+    }).join('')
   }</tbody></table>` : '<p class="muted">Nenhum barbeiro cadastrado.</p>';
 
   // Caixa
@@ -446,6 +465,64 @@ async function saveSettings(e) {
     await api('/api/settings', { method: 'PUT', body: JSON.stringify(body) });
     alert('Dados salvos!');
     await loadData();
+  } catch (err) { alert(err.message); }
+}
+// Foto do barbeiro: mesmo padrão da logomarca — valida que é imagem,
+// reduz para no máximo 256px (a foto aparece grande, em círculo, mas
+// o arquivo enviado é pequeno) e envia na hora, sem depender de outro
+// botão salvar. A mensagem de status fica na linha do barbeiro.
+function previewBarberPhoto(e, barberId) {
+  const f = e.target.files[0];
+  const status = $(`bps-${barberId}`);
+  const setStatus = (msg, color) => {
+    barberPhotoStatus[barberId] = { msg, color: color || '' };
+    if (status) { status.textContent = msg; status.style.color = color || ''; }
+  };
+  if (!f) return;
+  if (!f.type || !f.type.startsWith('image/')) { setStatus('Escolha um arquivo de imagem.', 'red'); e.target.value = ''; return; }
+  setStatus('Carregando foto…');
+  const r = new FileReader();
+  r.onerror = () => setStatus('Não consegui ler essa imagem. Tente outra.', 'red');
+  r.onload = () => {
+    const img = new Image();
+    img.onerror = () => setStatus('Não consegui abrir essa imagem. Tente outra.', 'red');
+    img.onload = async () => {
+      try {
+        // Foto de celular é grande demais para enviar como está (2–5 MB):
+        // reduz para no máximo 256px e comprime, para o envio sempre caber.
+        const MAX = 256;
+        const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        const isPng = f.type === 'image/png'; // PNG mantém a transparência
+        const dataUrl = cv.toDataURL(isPng ? 'image/png' : 'image/jpeg', 0.85);
+        setStatus('Enviando foto…');
+        await api(`/api/barbers/${barberId}/photo`, { method: 'PUT', body: JSON.stringify({ photo: dataUrl }) });
+        const b = (DATA?.barbers || []).find((x) => x.id === barberId);
+        if (b) b.photo = dataUrl;
+        setStatus('Foto salva! Ela já aparece na página de agendamento.', 'green');
+        renderAll();
+      } catch (err) {
+        setStatus('Não consegui salvar a foto: ' + err.message, 'red');
+      } finally {
+        e.target.value = ''; // permite escolher o mesmo arquivo de novo
+      }
+    };
+    img.src = r.result;
+  };
+  r.readAsDataURL(f);
+}
+async function removeBarberPhoto(id) {
+  if (!confirm('Remover a foto deste barbeiro?')) return;
+  try {
+    await api(`/api/barbers/${id}/photo`, { method: 'PUT', body: JSON.stringify({ photo: '' }) });
+    const b = (DATA?.barbers || []).find((x) => x.id === id);
+    if (b) b.photo = '';
+    barberPhotoStatus[id] = { msg: 'Foto removida.', color: '' };
+    renderAll();
   } catch (err) { alert(err.message); }
 }
 async function changePassword(e) {

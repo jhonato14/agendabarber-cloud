@@ -92,6 +92,34 @@ async function runTests(base) {
     check(`barbeiro ${m} ${p} -> 403`, r.status === 403, `status ${r.status}`);
   }
 
+  // ---------- 2b. Foto do barbeiro ----------
+  // PNG 1x1 válido (foto de teste; no app real a foto é reduzida para
+  // no máximo 256px no navegador antes de enviar).
+  const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  r = await api(base, 'PUT', `/api/barbers/${joaoId}/photo`, { photo: TINY_PNG }, ownerCookie);
+  check('salvar foto do João -> 200', r.status === 200, `status ${r.status} ${JSON.stringify(r.data)}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const joaoFoto = r.data.barbers.find((b) => b.id === joaoId);
+  check('foto do João aparece nos dados da conta', joaoFoto && joaoFoto.photo === TINY_PNG, JSON.stringify(joaoFoto && joaoFoto.photo));
+  r = await api(base, 'GET', `/api/public/${slugA}`);
+  const pubJoao = r.data.barbers.find((b) => b.id === joaoId);
+  const pubMaria = r.data.barbers.find((b) => b.id === mariaId);
+  check('foto do João aparece na página pública', pubJoao && pubJoao.photo === TINY_PNG, JSON.stringify(pubJoao));
+  check('Maria sem foto aparece sem foto no público', pubMaria && !pubMaria.photo, JSON.stringify(pubMaria));
+  r = await api(base, 'PUT', `/api/barbers/${joaoId}/photo`, { photo: TINY_PNG }, barberCookie);
+  check('barbeiro trocar foto -> 403', r.status === 403, `status ${r.status}`);
+  r = await api(base, 'PUT', '/api/barbers/99999/photo', { photo: TINY_PNG }, ownerCookie);
+  check('foto de barbeiro inexistente -> 404', r.status === 404, `status ${r.status}`);
+  r = await api(base, 'PUT', `/api/barbers/${joaoId}/photo`, { photo: 'não-é-imagem' }, ownerCookie);
+  check('foto inválida (não é data:image) -> 400', r.status === 400, `status ${r.status}`);
+  r = await api(base, 'PUT', `/api/barbers/${joaoId}/photo`, { photo: 'x'.repeat(2000001) }, ownerCookie);
+  check('foto gigante -> 400', r.status === 400, `status ${r.status}`);
+  r = await api(base, 'PUT', `/api/barbers/${joaoId}/photo`, { photo: '' }, ownerCookie);
+  check('remover foto -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const joaoSemFoto = r.data.barbers.find((b) => b.id === joaoId);
+  check('foto removida volta a vazio', joaoSemFoto && !joaoSemFoto.photo, JSON.stringify(joaoSemFoto && joaoSemFoto.photo));
+
   // ---------- 3. Novo agendamento sem cadastrar o cliente antes ----------
   r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
   const clientsBefore = r.data.clients.length;

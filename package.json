@@ -12,7 +12,7 @@
   "name": "agendabarber-cloud",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/test-pg.js && node test/test-sqlite.js && node test/test-postgres-real.js"
+    "test": "node test/test-pg.js && node test/test-sqlite.js && node test/test-migration.js && node test/test-postgres-real.js"
   },
   "version": "1.0.0",
   "devDependencies": {

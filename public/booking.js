@@ -4,6 +4,8 @@ const slug = location.pathname.split('/').filter(Boolean).pop();
 const $ = (id) => document.getElementById(id);
 const BRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Iniciais do nome (para o círculo quando o barbeiro não tem foto).
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
 let SHOP = null;
 let selService = null, selBarber = null, selDate = null, selTime = null;
@@ -40,8 +42,11 @@ async function loadShop() {
   $('svc-list').innerHTML = SHOP.services.map((s) => `
     <button type="button" class="pill" data-svc="${s.id}" onclick="pickService(${s.id})">${esc(s.name)} — ${BRL(s.price)}</button>`).join('')
     || '<p class="muted">Nenhum serviço disponível no momento.</p>';
+  // A foto do barbeiro aparece grande e visível (círculo de 72px) ao
+  // lado do nome; sem foto, um círculo com as iniciais. "Sem
+  // preferência" continua sem foto.
   $('barber-list').innerHTML = `<button type="button" class="pill sel" data-bb="" onclick="pickBarber(null)">Sem preferência</button>` +
-    SHOP.barbers.map((b) => `<button type="button" class="pill" data-bb="${b.id}" onclick="pickBarber(${b.id})">${esc(b.name)}</button>`).join('');
+    SHOP.barbers.map((b) => `<button type="button" class="pill bb" data-bb="${b.id}" onclick="pickBarber(${b.id})">${b.photo ? `<img class="avatar lg" src="${b.photo}" alt="Foto de ${esc(b.name)}">` : `<span class="avatar lg" aria-hidden="true">${esc(initials(b.name))}</span>`}<span>${esc(b.name)}</span></button>`).join('');
   const days = nextDays();
   selDate = days[0];
   $('day-list').innerHTML = days.map((d, i) => `<button type="button" class="daybtn${i === 0 ? ' sel' : ''}" data-day="${d}" onclick="pickDay('${d}')">${dayLabel(d)}</button>`).join('');

@@ -91,6 +91,13 @@ main{flex:1;padding:26px 28px 90px;max-width:1160px;min-width:0}
 .topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:10px;flex-wrap:wrap}
 .topbar h1{font-size:2rem}
 .logoimg{max-height:64px;max-width:220px;object-fit:contain}
+/* Avatar do barbeiro: foto em círculo grande e bem visível, ou círculo
+   com as iniciais quando não há foto. Padrão 64px (lista da Equipe);
+   .lg com 72px (escolha do barbeiro na página de agendamento). */
+.avatar{width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--gold-dark);flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--nav);color:var(--gold-dark);font-weight:700;font-size:22px}
+.avatar.lg{width:72px;height:72px;font-size:26px}
+.avatar-cell{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.pill.bb{justify-content:flex-start}
 .mobilebrand{display:none}
 .tabbar{display:none}
 

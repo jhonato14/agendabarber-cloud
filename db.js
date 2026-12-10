@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS barbers (
   account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   commission DOUBLE PRECISION NOT NULL DEFAULT 40,
+  photo TEXT DEFAULT '',
   active INTEGER NOT NULL DEFAULT 1
 );
 
@@ -135,6 +136,9 @@ CREATE TABLE IF NOT EXISTS transactions (
 function createPgBackend(pool) {
   const ready = (async () => {
     await pool.query(PG_SCHEMA);
+    // Migração: foto do barbeiro (coluna nova em tabela que já pode
+    // existir com dados). O IF NOT EXISTS não apaga nada.
+    await pool.query(`ALTER TABLE barbers ADD COLUMN IF NOT EXISTS photo TEXT DEFAULT ''`);
   })();
   // Erros de consulta carregam o SQL (só o texto, com $1... — sem
   // valores) para o log do servidor dizer qual consulta falhou.
@@ -234,6 +238,7 @@ CREATE TABLE IF NOT EXISTS barbers (
   account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   commission REAL NOT NULL DEFAULT 40,
+  photo TEXT DEFAULT '',
   active INTEGER NOT NULL DEFAULT 1
 );
 
@@ -305,6 +310,14 @@ CREATE TABLE IF NOT EXISTS transactions (
   }
   if (!_sessCols.includes('barber_id')) {
     db.exec('ALTER TABLE sessions ADD COLUMN barber_id INTEGER');
+  }
+
+  // Migração: foto do barbeiro (coluna nova em tabela que já pode
+  // existir com dados). Barbeiro sem foto fica com '' e o app mostra
+  // as iniciais do nome no lugar.
+  const _barberCols = db.prepare("SELECT name FROM pragma_table_info('barbers')").all().map((r) => r.name);
+  if (!_barberCols.includes('photo')) {
+    db.exec("ALTER TABLE barbers ADD COLUMN photo TEXT DEFAULT ''");
   }
 
   return {

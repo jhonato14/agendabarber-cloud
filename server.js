@@ -362,6 +362,25 @@ app.delete('/api/barbers/:id/login', ah(auth), requireOwner, ah(async (req, res)
   res.json({ ok: true });
 }));
 
+// ---------- Foto do barbeiro (só o dono gerencia) ----------
+// A foto (base64, já reduzida pelo app para no máximo 256px) aparece
+// para o cliente na escolha do barbeiro, na página de agendamento.
+// Barbeiro sem foto fica com '' e o app mostra as iniciais do nome.
+// Enviar '' remove a foto. Só o dono pode trocar — o barbeiro logado
+// recebe 403 (requireOwner), nem a própria foto ele troca.
+app.put('/api/barbers/:id/photo', ah(auth), requireOwner, ah(async (req, res) => {
+  const { photo } = req.body || {};
+  if (photo === undefined) return res.status(400).json({ error: 'Informe a foto.' });
+  if (photo && (typeof photo !== 'string' || !photo.startsWith('data:image/'))) {
+    return res.status(400).json({ error: 'A foto precisa ser uma imagem.' });
+  }
+  if (photo && photo.length > 2_000_000) return res.status(400).json({ error: 'A foto é muito grande (máx. ~1,5 MB).' });
+  const barber = await db.prepare('SELECT id FROM barbers WHERE id = ? AND account_id = ?').get(req.params.id, req.account.id);
+  if (!barber) return res.status(404).json({ error: 'Barbeiro não encontrado.' });
+  await db.prepare('UPDATE barbers SET photo = ? WHERE id = ? AND account_id = ?').run(photo || '', barber.id, req.account.id);
+  res.json({ ok: true });
+}));
+
 // Agendamentos (criação pelo painel; cliente agenda pela rota pública).
 // O painel pode enviar client_id (legado) ou client_name + client_phone:
 // se o nome/telefone já for de um cliente existente, ele é reutilizado;
@@ -467,7 +486,7 @@ app.get('/api/public/:slug', ah(async (req, res) => {
   res.json({
     name: account.name, slug: account.slug, whatsapp: account.whatsapp, logo: account.logo,
     services: await db.prepare('SELECT id, name, price, duration_min FROM services WHERE account_id = ? AND active = 1 ORDER BY name').all(account.id),
-    barbers: await db.prepare('SELECT id, name FROM barbers WHERE account_id = ? AND active = 1 ORDER BY name').all(account.id),
+    barbers: await db.prepare('SELECT id, name, photo FROM barbers WHERE account_id = ? AND active = 1 ORDER BY name').all(account.id),
   });
 }));
 
