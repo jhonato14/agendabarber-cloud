@@ -148,6 +148,14 @@ async function testSqlite() {
   await migrateLegacySubscriptions();
   const accs2 = await dbModule.db.prepare('SELECT * FROM accounts ORDER BY id').all();
   check('migração da assinatura é idempotente', accs2[0] && accs2[0].trial_ends_at === accs[0].trial_ends_at && accs2[1] && accs2[1].trial_ends_at === accs[1].trial_ends_at, JSON.stringify(accs2));
+  // Migração do webhook: banco antigo ganha a tabela de avisos vazia.
+  const wh = await dbModule.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'webhook_events'").get();
+  check('tabela webhook_events existe depois da migração', !!wh, JSON.stringify(wh));
+  check('dá para registrar um aviso depois da migração', await (async () => {
+    await dbModule.db.prepare("INSERT INTO webhook_events (event_key, event_type, action, raw_payload) VALUES (?, 'order_approved', 'ignored', '{}')").run('teste-1:order_approved');
+    const e = await dbModule.db.prepare('SELECT * FROM webhook_events WHERE event_key = ?').get('teste-1:order_approved');
+    return e && e.action === 'ignored';
+  })());
   await dbModule.closeDb();
   try { fs.unlinkSync(DB_PATH); } catch { /* já removido */ }
 }

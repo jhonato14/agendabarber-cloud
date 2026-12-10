@@ -2,6 +2,32 @@
 // (Postgres emulado com pg-mem e SQLite local). Recebe a base URL de
 // um servidor já no ar e devolve quantos testes passaram/falharam.
 // Uso: node test/test-pg.js  |  node test/test-sqlite.js
+const crypto = require('crypto');
+
+// Segredo do webhook da Kiwify nos testes — o mesmo valor é
+// configurado nos runners (test-pg.js, test-sqlite.js e
+// test-postgres-real.js) ANTES de o servidor subir, porque o
+// servidor lê a variável ao carregar.
+const WEBHOOK_SECRET = 'kiwify-webhook-test-secret';
+const KIWIFY_PRODUCT_ID = '9befb480-f443-11f1-bf1d-4fa18adb2c8b';
+function kiwifySig(rawBody) {
+  return crypto.createHmac('sha1', WEBHOOK_SECRET).update(rawBody).digest('hex');
+}
+// POST no webhook com a assinatura HMAC-SHA1 correta (o corpo cru
+// assinado é exatamente a string enviada).
+async function postWebhook(base, payload, opts = {}) {
+  const raw = JSON.stringify(payload);
+  const sig = opts.signature === undefined ? kiwifySig(raw) : opts.signature;
+  const res = await fetch(base + '/api/webhooks/kiwify?signature=' + encodeURIComponent(sig || ''), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: raw,
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* sem corpo */ }
+  return { status: res.status, data };
+}
+
 let passed = 0;
 let failed = 0;
 function check(name, cond, extra) {
@@ -531,6 +557,125 @@ async function runTests(base) {
   check('estender conta inexistente -> 404', r.status === 404, `status ${r.status}`);
   r = await api(base, 'POST', `/api/admin/accounts/${vencidaAcc.id}/extend`, { days: 0 }, adminCookie);
   check('estender com 0 dias -> 400', r.status === 400, `status ${r.status}`);
+
+  // ---------- 9. Webhook da Kiwify: liberação automática ----------
+  // A assinatura é HMAC-SHA1 do corpo cru com o token; sem ela, 401.
+  // Conta nova para o webhook (login por e-mail) e outra por telefone.
+  r = await api(base, 'POST', '/api/auth/signup', { name: 'Barbearia Webhook', login: 'webhook@teste.com', password: 'senha123', whatsapp: '85988887777' });
+  check('conta webhook criada', r.status === 201, `status ${r.status}`);
+  const webhookCookie = cookieFrom(r);
+  r = await api(base, 'POST', '/api/auth/signup', { name: 'Barbearia Fone', login: '85977776666', password: 'senha123' });
+  check('conta por telefone criada', r.status === 201, `status ${r.status}`);
+
+  const order1 = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const basePayload = (over = {}) => ({
+    webhook_event_type: 'order_approved',
+    order_id: order1,
+    order_status: 'paid',
+    payment_method: 'pix',
+    Product: { product_id: KIWIFY_PRODUCT_ID, product_name: 'AgendaBarber — Assinatura Mensal' },
+    Customer: { full_name: 'Dona Webhook', email: 'webhook@teste.com', mobile: '+5585988887777' },
+    ...over,
+  });
+
+  // Sem assinatura ou com assinatura errada: 401, sem liberar nada.
+  let w = await postWebhook(base, basePayload(), { signature: '' });
+  check('webhook sem assinatura -> 401', w.status === 401, `status ${w.status}`);
+  w = await postWebhook(base, basePayload(), { signature: '0000000000000000000000000000000000000000' });
+  check('webhook com assinatura errada -> 401', w.status === 401, `status ${w.status}`);
+  r = await api(base, 'GET', '/api/auth/me', undefined, webhookCookie);
+  check('conta webhook continua em teste após 401', r.status === 200 && r.data.subscription && r.data.subscription.status === 'teste', JSON.stringify(r.data && r.data.subscription));
+
+  // Payload inválido (sem webhook_event_type): 400.
+  w = await postWebhook(base, { order_id: order1 });
+  check('webhook sem webhook_event_type -> 400', w.status === 400, `status ${w.status}`);
+
+  // Pagamento pendente/recusado: registrado, sem liberar.
+  w = await postWebhook(base, basePayload({ webhook_event_type: 'pix_created', order_id: 'bbbbbbbb-0000-4000-8000-000000000002', order_status: 'waiting_payment' }));
+  check('pix gerado -> 200 sem liberar', w.status === 200 && w.data && w.data.action === 'ignored', `status ${w.status} ${JSON.stringify(w.data)}`);
+  w = await postWebhook(base, basePayload({ webhook_event_type: 'order_rejected', order_id: 'bbbbbbbb-0000-4000-8000-000000000003', order_status: 'refused' }));
+  check('compra recusada -> 200 sem liberar', w.status === 200 && w.data && w.data.action === 'ignored', `status ${w.status} ${JSON.stringify(w.data)}`);
+
+  // Produto diferente: ignorado, sem liberar.
+  w = await postWebhook(base, basePayload({ order_id: 'bbbbbbbb-0000-4000-8000-000000000004', Product: { product_id: 'produto-outro', product_name: 'Outro' } }));
+  check('produto diferente -> 200 ignorado', w.status === 200 && w.data && w.data.action === 'ignored', `status ${w.status} ${JSON.stringify(w.data)}`);
+
+  // Pagamento aprovado: libera a conta por 30 dias.
+  w = await postWebhook(base, basePayload());
+  check('compra aprovada -> 200 liberando', w.status === 200 && w.data && w.data.action === 'granted', `status ${w.status} ${JSON.stringify(w.data)}`);
+  r = await api(base, 'GET', '/api/auth/me', undefined, webhookCookie);
+  check('conta webhook liberada (status pago)', r.status === 200 && r.data.subscription && r.data.subscription.status === 'pago', JSON.stringify(r.data && r.data.subscription));
+  const paidUntil1 = r.data && r.data.subscription && r.data.subscription.paid_until;
+  check('paid_until liberado é ~30 dias à frente', paidUntil1 && Math.abs(new Date(paidUntil1).getTime() - (Date.now() + 30 * 24 * 3600 * 1000)) < 60 * 1000, paidUntil1);
+
+  // Mesmo aviso de novo: 200 como duplicata, sem estender de novo.
+  w = await postWebhook(base, basePayload());
+  check('mesmo aviso de novo -> 200 duplicata', w.status === 200 && w.data && w.data.duplicate === true, `status ${w.status} ${JSON.stringify(w.data)}`);
+  r = await api(base, 'GET', '/api/auth/me', undefined, webhookCookie);
+  check('duplicata não estende de novo', r.data && r.data.subscription && r.data.subscription.paid_until === paidUntil1, `${r.data && r.data.subscription && r.data.subscription.paid_until} vs ${paidUntil1}`);
+
+  // Renovação: subscription_renewed com pedido novo soma 30 dias ao
+  // vencimento atual; o order_approved do MESMO pedido não soma de novo.
+  const order2 = 'aaaaaaaa-0000-4000-8000-000000000002';
+  w = await postWebhook(base, basePayload({
+    webhook_event_type: 'subscription_renewed', order_id: order2, subscription_id: 'sub-0001',
+    Subscription: { id: 'sub-0001', status: 'active' },
+  }));
+  check('renovação -> 200 liberando', w.status === 200 && w.data && w.data.action === 'granted', `status ${w.status} ${JSON.stringify(w.data)}`);
+  r = await api(base, 'GET', '/api/auth/me', undefined, webhookCookie);
+  const paidUntilWeb2 = r.data && r.data.subscription && r.data.subscription.paid_until;
+  check('renovação soma 30 dias ao vencimento atual', paidUntilWeb2 && Math.abs(new Date(paidUntilWeb2).getTime() - (new Date(paidUntil1).getTime() + 30 * 24 * 3600 * 1000)) < 60 * 1000, `${paidUntilWeb2} vs ${paidUntil1}`);
+  w = await postWebhook(base, basePayload({ order_id: order2, subscription_id: 'sub-0001' }));
+  check('order_approved do mesmo pedido da renovação não estende', w.status === 200 && w.data && w.data.action === 'ignored', `status ${w.status} ${JSON.stringify(w.data)}`);
+  r = await api(base, 'GET', '/api/auth/me', undefined, webhookCookie);
+  check('paid_until não mudou com o segundo aviso do pedido', r.data && r.data.subscription && r.data.subscription.paid_until === paidUntilWeb2, `${r.data && r.data.subscription && r.data.subscription.paid_until} vs ${paidUntilWeb2}`);
+
+  // Comprador sem conta: registrado como pendente para o admin.
+  w = await postWebhook(base, basePayload({
+    order_id: 'cccccccc-0000-4000-8000-000000000001',
+    Customer: { full_name: 'Sem Conta', email: 'semconta@teste.com', mobile: '+5585911112222' },
+  }));
+  check('pagamento sem conta -> 200 unmatched', w.status === 200 && w.data && w.data.action === 'unmatched', `status ${w.status} ${JSON.stringify(w.data)}`);
+  r = await api(base, 'GET', '/api/admin/webhook-events', undefined, adminCookie);
+  check('admin vê os avisos do webhook', r.status === 200 && Array.isArray(r.data.events) && r.data.events.length > 0, `status ${r.status} n=${r.data && r.data.events && r.data.events.length}`);
+  const unmatched = (r.data.events || []).find((e) => e.action === 'unmatched');
+  check('aviso sem conta aparece com e-mail do comprador', unmatched && unmatched.customer_email === 'semconta@teste.com', JSON.stringify(unmatched));
+  r = await api(base, 'GET', '/api/admin/webhook-events', undefined, ownerCookie);
+  check('dono sem admin: listar avisos -> 403', r.status === 403, `status ${r.status}`);
+
+  // Correspondência por telefone: o e-mail não bate, mas o celular
+  // (com +55 na frente) é o login da conta por telefone.
+  w = await postWebhook(base, basePayload({
+    order_id: 'dddddddd-0000-4000-8000-000000000001',
+    Customer: { full_name: 'Dona Fone', email: 'outro@email.com', mobile: '+5585977776666' },
+  }));
+  check('pagamento casa por telefone -> 200 liberando', w.status === 200 && w.data && w.data.action === 'granted', `status ${w.status} ${JSON.stringify(w.data)}`);
+  r = await api(base, 'POST', '/api/auth/login', { login: '85977776666', password: 'senha123' });
+  const foneCookie = cookieFrom(r);
+  r = await api(base, 'GET', '/api/auth/me', undefined, foneCookie);
+  check('conta por telefone liberada (status pago)', r.status === 200 && r.data.subscription && r.data.subscription.status === 'pago', JSON.stringify(r.data && r.data.subscription));
+
+  // Reembolso e chargeback: sinalizados para revisão, sem bloquear.
+  w = await postWebhook(base, basePayload({
+    webhook_event_type: 'order_refunded', order_id: order1, order_status: 'refunded',
+  }));
+  check('reembolso -> 200 sinalizado', w.status === 200 && w.data && w.data.action === 'flagged', `status ${w.status} ${JSON.stringify(w.data)}`);
+  w = await postWebhook(base, basePayload({
+    webhook_event_type: 'chargeback', order_id: 'eeeeeeee-0000-4000-8000-000000000001', order_status: 'chargedback',
+  }));
+  check('chargeback -> 200 sinalizado', w.status === 200 && w.data && w.data.action === 'flagged', `status ${w.status} ${JSON.stringify(w.data)}`);
+  r = await api(base, 'GET', '/api/auth/me', undefined, webhookCookie);
+  check('reembolso/chargeback não bloqueiam sozinhos', r.status === 200 && r.data.subscription && r.data.subscription.status === 'pago', JSON.stringify(r.data && r.data.subscription));
+  r = await api(base, 'GET', '/api/admin/webhook-events', undefined, adminCookie);
+  const flagged = (r.data.events || []).filter((e) => e.action === 'flagged');
+  check('admin vê reembolso e chargeback sinalizados', flagged.length >= 2, `n=${flagged.length}`);
+
+  // Botão de suporte: o link do WhatsApp do dono está no painel
+  // (topo) e no JS da tela de bloqueio, com o número certo.
+  const homeHtml = await (await fetch(base + '/')).text();
+  check('página inicial traz o link de suporte do WhatsApp', homeHtml.includes('wa.me/5585992604568'), 'sem wa.me/5585992604568 na página inicial');
+  const appJs = await (await fetch(base + '/app.js')).text();
+  check('app.js traz o link de suporte do WhatsApp', appJs.includes('wa.me/5585992604568'), 'sem wa.me/5585992604568 no app.js');
 
   console.log(`\nResultado: ${passed} passaram, ${failed} falharam`);
   return failed;

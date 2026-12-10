@@ -24,7 +24,12 @@ const DB_PATH = `/tmp/agendabarber-test-sqlite-${process.pid}.db`;
   await seedSubscriptionAccounts(dbModule.db);
   await dbModule.closeDb();
 
-  const childEnv = { ...process.env, PORT, DB_PATH, NODE_ENV: 'test' };
+  const childEnv = {
+    ...process.env, PORT, DB_PATH, NODE_ENV: 'test',
+    // Segredo do webhook da Kiwify nos testes (o servidor filho lê a
+    // variável ao carregar; o mesmo valor está em test/suite.js).
+    KIWIFY_WEBHOOK_SECRET: 'kiwify-webhook-test-secret',
+  };
   delete childEnv.DATABASE_URL;
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),

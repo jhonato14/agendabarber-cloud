@@ -11,6 +11,9 @@ if (!process.env.DATABASE_URL) {
   process.exit(0);
 }
 process.env.PORT = process.env.PORT || '3457';
+// Segredo do webhook da Kiwify nos testes (o servidor lê a variável
+// ao carregar; o mesmo valor está em test/suite.js).
+process.env.KIWIFY_WEBHOOK_SECRET = 'kiwify-webhook-test-secret';
 
 const dbModule = require('../db');
 

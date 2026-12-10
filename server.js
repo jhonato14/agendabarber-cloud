@@ -1,9 +1,10 @@
 // AgendaBarber na nuvem — servidor Express + Postgres (Neon) ou SQLite local.
 // Assinatura (R$ 27/mês): teste grátis de 7 dias e depois bloqueio
-// até o pagamento. A liberação é manual (o admin estende paid_until
-// no painel "Assinaturas"); o link de pagamento é a variável
-// PAYMENT_URL (ainda sem valor — configurar no Render quando a
-// assinatura da Kiwify estiver criada).
+// até o pagamento. A liberação é automática pelo webhook da Kiwify
+// (POST /api/webhooks/kiwify): pagamento aprovado libera +30 dias
+// sozinho; a liberação manual pelo painel "Assinaturas" continua como
+// reserva (ex.: o cliente pagou com outro e-mail). O link de
+// pagamento é a variável PAYMENT_URL.
 //
 // O banco é escolhido em db.js: Postgres quando DATABASE_URL está
 // definida, SQLite local sem ela. As chamadas ao banco são async
@@ -21,11 +22,18 @@ const PORT = process.env.PORT || 3000;
 // isenta, ou estiver no teste, ou estiver paga. Conta nova: teste de
 // 7 dias a partir da criação. O link de pagamento vem da variável
 // PAYMENT_URL; sem ela, a tela de bloqueio pede para falar com o
-// responsável (o pagamento ainda não está integrado — a liberação é
-// manual, pelo painel "Assinaturas" do admin).
+// responsável no WhatsApp.
+// Webhook da Kiwify (liberação automática): o produto da assinatura
+// é o "AgendaBarber — Assinatura Mensal" (ID abaixo). O token do
+// webhook é a variável KIWIFY_WEBHOOK_SECRET — é ele que assina os
+// avisos (HMAC-SHA1 do corpo cru, na query `signature`); nunca deixe
+// o segredo fixo no código. Sem a variável, nenhum aviso é aceito
+// (o servidor recusa com 401).
 const TRIAL_DAYS = 7;
 const PRICE_MONTHLY = 27; // R$ 27/mês — aparece nas telas (não cobra aqui)
 const PAYMENT_URL = (process.env.PAYMENT_URL || '').trim();
+const KIWIFY_PRODUCT_ID = '9befb480-f443-11f1-bf1d-4fa18adb2c8b'; // "AgendaBarber — Assinatura Mensal"
+const KIWIFY_WEBHOOK_SECRET = (process.env.KIWIFY_WEBHOOK_SECRET || '').trim();
 const trialEndsAt = (from = Date.now()) => new Date(from + TRIAL_DAYS * 24 * 3600 * 1000).toISOString();
 function subStatus(acc) {
   if (!acc) return { status: 'bloqueado', blocked: true };
@@ -39,6 +47,19 @@ function subStatus(acc) {
     return { status: 'teste', blocked: false, trial_ends_at: acc.trial_ends_at, days_left };
   }
   return { status: 'bloqueado', blocked: true, trial_ends_at: acc.trial_ends_at || null, paid_until: acc.paid_until || null };
+}
+// Libera o acesso de uma conta por mais `days` dias, a partir de
+// hoje ou do vencimento atual, o que for maior: quem renova antes do
+// vencimento não perde os dias que já tinha. Usado pelo admin (botão
+// "Liberar +30 dias") e pelo webhook da Kiwify (pagamento aprovado).
+// Devolve o novo paid_until, ou null se a conta não existir.
+async function grantAccess(accountId, days = 30) {
+  const acc = await db.prepare('SELECT paid_until FROM accounts WHERE id = ?').get(accountId);
+  if (!acc) return null;
+  const base = Math.max(Date.now(), acc.paid_until ? new Date(acc.paid_until).getTime() : 0);
+  const paidUntil = new Date(base + days * 24 * 3600 * 1000).toISOString();
+  await db.prepare('UPDATE accounts SET paid_until = ? WHERE id = ?').run(paidUntil, accountId);
+  return paidUntil;
 }
 // Migração das contas antigas (sem trial_ends_at): a conta mais
 // antiga é a do dono (Régua Máxima) — vira isenta e admin; as demais
@@ -58,7 +79,13 @@ async function migrateLegacySubscriptions() {
   console.log(`[assinatura] migração: ${legacy.length} conta(s) antiga(s) — a mais antiga virou isenta/admin, as demais ganharam 7 dias de carência.`);
 }
 
-app.use(express.json({ limit: '10mb' })); // folga para envio de logomarca (o cliente já reduz a imagem antes de enviar)
+app.use(express.json({
+  limit: '10mb', // folga para envio de logomarca (o cliente já reduz a imagem antes de enviar)
+  // Guarda o corpo cru: o webhook da Kiwify é validado com HMAC-SHA1
+  // sobre os bytes exatos que chegaram — depois do parse o corpo
+  // original se perde, então ele é guardado aqui antes.
+  verify: (req, res, buf) => { req.rawBody = buf; },
+}));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Rotas async no Express 4: sem este wrapper, um erro (ex.: banco
@@ -722,11 +749,7 @@ app.post('/api/admin/accounts/:id/extend', ah(auth), requireAdmin, ah(async (req
   if (!Number.isInteger(days) || days < 1 || days > 365) return res.status(400).json({ error: 'Dias inválidos (1 a 365).' });
   const acc = await db.prepare('SELECT * FROM accounts WHERE id = ?').get(req.params.id);
   if (!acc) return res.status(404).json({ error: 'Conta não encontrada.' });
-  // A partir de hoje ou do vencimento atual, o que for maior: quem
-  // renova antes do vencimento não perde os dias que já tinha.
-  const base = Math.max(Date.now(), acc.paid_until ? new Date(acc.paid_until).getTime() : 0);
-  const paidUntil = new Date(base + days * 24 * 3600 * 1000).toISOString();
-  await db.prepare('UPDATE accounts SET paid_until = ? WHERE id = ?').run(paidUntil, acc.id);
+  const paidUntil = await grantAccess(acc.id, days);
   res.json({ ok: true, paid_until: paidUntil });
 }));
 
@@ -741,6 +764,168 @@ app.post('/api/admin/accounts/:id/exempt', ah(auth), requireAdmin, ah(async (req
   }
   await db.prepare('UPDATE accounts SET is_exempt = ? WHERE id = ?').run(exempt ? 1 : 0, acc.id);
   res.json({ ok: true, is_exempt: !!exempt });
+}));
+
+// ============================== WEBHOOK DA KIWIFY ==============================
+// Liberação automática: quando a Kiwify confirma o pagamento da
+// assinatura, ela avisa este endpoint (POST /api/webhooks/kiwify) e
+// o app libera o acesso sozinho (+30 dias), sem o admin precisar
+// fazer nada. Contrato oficial da Kiwify (docs.kiwify.com.br):
+// - POST com JSON no corpo; a Kiwify acrescenta à URL o parâmetro
+//   de query `signature` = HMAC-SHA1 (hex minúsculo) do corpo cru,
+//   com a chave = token cadastrado no webhook. O token NÃO é enviado
+//   na requisição. Sem segredo configurado (KIWIFY_WEBHOOK_SECRET),
+//   nenhum aviso é aceito.
+// - `webhook_event_type` diz o evento: order_approved (paid),
+//   order_rejected (refused), order_refunded (refunded), chargeback
+//   (chargedback), subscription_renewed, subscription_late,
+//   subscription_canceled, pix_created, billet_created.
+// - Na renovação chegam DOIS avisos para o mesmo pedido
+//   (order_approved + subscription_renewed) — a liberação vale uma
+//   vez por order_id, então o segundo só é registrado.
+// - O mesmo evento pode chegar mais de uma vez: a chave
+//   order_id + webhook_event_type é única na tabela e protege
+//   contra repetição (e contra replay da assinatura, que não tem
+//   data nem id de entrega).
+// - Resposta 2xx confirma a entrega; outro status faz a Kiwify
+//   reenviar. O processamento é só algumas consultas ao banco,
+//   então a resposta sai rápido.
+// A conta é achada pelo e-mail do comprador igual ao login da
+// conta; se não bater, tenta pelo telefone (só dígitos, com ou sem
+// o 55 na frente). Sem conta correspondente, o aviso fica registrado
+// como 'unmatched' e aparece no painel do admin para liberação
+// manual. Reembolso, chargeback e cancelamento só são sinalizados
+// para revisão — nunca bloqueiam a conta sozinhos.
+function verifyKiwifySignature(req) {
+  if (!KIWIFY_WEBHOOK_SECRET) return false;
+  const sig = String(req.query.signature || '');
+  if (!/^[0-9a-f]{40}$/.test(sig)) return false;
+  if (!req.rawBody || !Buffer.isBuffer(req.rawBody)) return false;
+  const expected = crypto.createHmac('sha1', KIWIFY_WEBHOOK_SECRET).update(req.rawBody).digest('hex');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+// Variações do telefone para bater com o login da conta: a Kiwify
+// manda o celular com o código do país (+55...), e o login da conta
+// pode ter sido criado com ou sem ele.
+function phoneCandidates(digits) {
+  const d = String(digits || '').replace(/\D/g, '');
+  if (!d) return [];
+  const out = [d];
+  if (d.length === 13 && d.startsWith('55')) out.push(d.slice(2));
+  if (d.length === 12 && d.startsWith('55')) out.push(d.slice(2));
+  if (d.length === 11) out.push(`55${d}`);
+  if (d.length === 10) out.push(`55${d}`);
+  return [...new Set(out)];
+}
+async function findAccountByContact(email, phone) {
+  const em = String(email || '').trim().toLowerCase();
+  if (em) {
+    const byEmail = await db.prepare('SELECT id, paid_until FROM accounts WHERE login = ?').get(em);
+    if (byEmail) return byEmail;
+  }
+  for (const cand of phoneCandidates(phone)) {
+    const byPhone = await db.prepare('SELECT id, paid_until FROM accounts WHERE login = ?').get(cand);
+    if (byPhone) return byPhone;
+  }
+  return null;
+}
+
+app.post('/api/webhooks/kiwify', ah(async (req, res) => {
+  // Sem segredo configurado não dá para validar nada — recusa tudo.
+  if (!KIWIFY_WEBHOOK_SECRET) {
+    console.error('[webhook] KIWIFY_WEBHOOK_SECRET não configurado — aviso recusado.');
+    return res.status(401).json({ error: 'Não autorizado.' });
+  }
+  if (!verifyKiwifySignature(req)) {
+    return res.status(401).json({ error: 'Não autorizado.' });
+  }
+  const p = req.body;
+  if (!p || typeof p !== 'object' || typeof p.webhook_event_type !== 'string') {
+    return res.status(400).json({ error: 'Payload inválido.' });
+  }
+  const eventType = p.webhook_event_type;
+  const orderId = typeof p.order_id === 'string' ? p.order_id : null;
+  const subscriptionId = typeof p.subscription_id === 'string' ? p.subscription_id : null;
+  const orderStatus = typeof p.order_status === 'string' ? p.order_status : null;
+  const productId = p.Product && typeof p.Product.product_id === 'string' ? p.Product.product_id : null;
+  const customer = (p.Customer && typeof p.Customer === 'object') ? p.Customer : {};
+  const customerName = typeof customer.full_name === 'string' ? customer.full_name : null;
+  const customerEmail = typeof customer.email === 'string' ? customer.email : null;
+  const customerPhone = typeof customer.mobile === 'string' ? customer.mobile : null;
+  const sub = (p.Subscription && typeof p.Subscription === 'object') ? p.Subscription : null;
+
+  const eventKey = `${orderId || subscriptionId || 'sem-pedido'}:${eventType}`;
+  // Reserva o evento primeiro: se outro aviso igual já estiver
+  // registrado, a chave única barra e o aviso é só uma repetição.
+  try {
+    await db.prepare(
+      `INSERT INTO webhook_events (event_key, order_id, subscription_id, event_type, order_status, product_id, customer_name, customer_email, customer_phone, action, raw_payload)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?)`
+    ).run(eventKey, orderId, subscriptionId, eventType, orderStatus, productId, customerName, customerEmail, customerPhone, JSON.stringify(p));
+  } catch (err) {
+    const existing = await db.prepare('SELECT id FROM webhook_events WHERE event_key = ?').get(eventKey);
+    if (existing) return res.status(200).json({ ok: true, duplicate: true });
+    throw err;
+  }
+  const eventRow = await db.prepare('SELECT id FROM webhook_events WHERE event_key = ?').get(eventKey);
+
+  // Pagamento aprovado da assinatura: order_approved com paid, ou
+  // subscription_renewed (só é enviado com o pagamento aprovado).
+  const isApproval = (eventType === 'order_approved' && orderStatus === 'paid')
+    || (eventType === 'subscription_renewed' && (orderStatus === 'paid' || (sub && sub.status === 'active')));
+  // O webhook é configurado no painel só para o produto da
+  // assinatura; se o aviso trouxer outro produto, ignora.
+  const productOk = !productId || productId === KIWIFY_PRODUCT_ID;
+
+  let action = 'ignored';
+  let accountId = null;
+  if (isApproval && productOk) {
+    const account = await findAccountByContact(customerEmail, customerPhone);
+    if (account) {
+      // Uma vez por pedido: a renovação manda order_approved E
+      // subscription_renewed para o mesmo order_id — se esse pedido
+      // já liberou, o segundo aviso só é registrado.
+      const alreadyGranted = orderId
+        ? await db.prepare(`SELECT id FROM webhook_events WHERE order_id = ? AND action = 'granted'`).get(orderId)
+        : null;
+      if (alreadyGranted) {
+        action = 'ignored';
+        accountId = account.id;
+      } else {
+        await grantAccess(account.id, 30);
+        action = 'granted';
+        accountId = account.id;
+      }
+    } else {
+      action = 'unmatched';
+    }
+  } else if (isApproval && !productOk) {
+    action = 'ignored';
+  } else if (['order_refunded', 'chargeback', 'subscription_canceled'].includes(eventType)) {
+    // Reembolso, chargeback e cancelamento: só sinalizar para o
+    // admin revisar. Não bloqueiam a conta sozinhos — o período já
+    // pago continua valendo até o paid_until.
+    const account = await findAccountByContact(customerEmail, customerPhone);
+    if (account) accountId = account.id;
+    action = 'flagged';
+  }
+  await db.prepare('UPDATE webhook_events SET account_id = ?, action = ? WHERE id = ?').run(accountId, action, eventRow.id);
+  console.log(`[webhook] ${eventType} ${orderId || subscriptionId || ''} -> ${action}${accountId ? ` (conta ${accountId})` : ''}`);
+  res.status(200).json({ ok: true, action });
+}));
+
+// Avisos da Kiwify para o admin revisar (pagamentos sem conta e
+// reembolsos/chargebacks/cancelamentos). Só o admin vê.
+app.get('/api/admin/webhook-events', ah(auth), requireAdmin, ah(async (req, res) => {
+  const rows = await db.prepare(`
+    SELECT w.id, w.event_key, w.order_id, w.subscription_id, w.event_type, w.order_status, w.product_id,
+           w.customer_name, w.customer_email, w.customer_phone, w.account_id, w.action, w.created_at,
+           a.name AS account_name
+    FROM webhook_events w LEFT JOIN accounts a ON a.id = w.account_id
+    ORDER BY w.id DESC LIMIT 50`).all();
+  res.json({ events: rows });
 }));
 
 // ============================== PÁGINA PÚBLICA /agendar/<slug> ==============================

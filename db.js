@@ -170,6 +170,32 @@ CREATE TABLE IF NOT EXISTS appointment_items (
   commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Avisos da Kiwify (webhook): cada evento recebido é guardado aqui,
+-- com a ação tomada. event_key (order_id + tipo do evento) é único —
+-- é ele que garante a idempotência: o mesmo aviso não libera duas
+-- vezes. action: 'granted' (pagamento aprovado e conta liberada),
+-- 'unmatched' (pagamento aprovado sem conta — o admin libera
+-- manualmente), 'flagged' (reembolso, chargeback ou cancelamento —
+-- revisar, sem bloquear sozinho) ou 'ignored' (outro produto ou
+-- evento sem ação, ex.: pix gerado). O payload cru é guardado para
+-- auditoria; nunca coloque segredo nele.
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id SERIAL PRIMARY KEY,
+  event_key TEXT NOT NULL UNIQUE,
+  order_id TEXT,
+  subscription_id TEXT,
+  event_type TEXT NOT NULL,
+  order_status TEXT,
+  product_id TEXT,
+  customer_name TEXT,
+  customer_email TEXT,
+  customer_phone TEXT,
+  account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+  action TEXT NOT NULL,
+  raw_payload TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 // ---------- Backend Postgres ----------
@@ -195,6 +221,11 @@ function createPgBackend(pool) {
     await pool.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TEXT`);
     await pool.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_exempt INTEGER NOT NULL DEFAULT 0`);
     await pool.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_admin INTEGER NOT NULL DEFAULT 0`);
+    // A tabela webhook_events (avisos da Kiwify) já é criada pelo
+    // PG_SCHEMA acima, que roda a cada início — bancos antigos a
+    // ganham vazia na primeira subida depois desta mudança. Não há
+    // CREATE TABLE aqui: o pg-mem dos testes não reproduz o
+    // CREATE TABLE IF NOT EXISTS sobre tabela já existente.
   })();
   // Erros de consulta carregam o SQL (só o texto, com $1... — sem
   // valores) para o log do servidor dizer qual consulta falhou.
@@ -227,7 +258,7 @@ function createPgBackend(pool) {
           let sql = pgSql;
           let returning = false;
           const m = /^\s*insert\s+into\s+"?(\w+)/i.exec(sql);
-          if (m && ['accounts', 'services', 'barbers', 'barber_logins', 'clients', 'appointments', 'appointment_items', 'transactions'].includes(m[1].toLowerCase()) && !/returning\b/i.test(sql)) {
+          if (m && ['accounts', 'services', 'barbers', 'barber_logins', 'clients', 'appointments', 'appointment_items', 'transactions', 'webhook_events'].includes(m[1].toLowerCase()) && !/returning\b/i.test(sql)) {
             sql += ' RETURNING id';
             returning = true;
           }
@@ -347,6 +378,23 @@ CREATE TABLE IF NOT EXISTS appointment_items (
   commission_pct REAL NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_key TEXT NOT NULL UNIQUE,
+  order_id TEXT,
+  subscription_id TEXT,
+  event_type TEXT NOT NULL,
+  order_status TEXT,
+  product_id TEXT,
+  customer_name TEXT,
+  customer_email TEXT,
+  customer_phone TEXT,
+  account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+  action TEXT NOT NULL,
+  raw_payload TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `);
 
   // Migração: telefone do cliente passa a ser opcional (era NOT NULL).
@@ -425,6 +473,10 @@ CREATE TABLE IF NOT EXISTS appointment_items (
   if (!_accCols.includes('is_admin')) {
     db.exec('ALTER TABLE accounts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
   }
+
+  // A tabela webhook_events (avisos da Kiwify) já é criada pelo
+  // esquema acima, que roda a cada início — bancos antigos a ganham
+  // vazia na primeira subida depois desta mudança.
 
   return {
     kind: 'sqlite',

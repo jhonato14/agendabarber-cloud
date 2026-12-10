@@ -33,6 +33,11 @@ const barberAvatar = (b, cls) => b.photo
   ? `<img class="avatar ${cls || ''}" src="${b.photo}" alt="Foto de ${esc(b.name)}">`
   : `<span class="avatar ${cls || ''}" aria-hidden="true">${esc(initials(b.name))}</span>`;
 
+// Suporte do app: WhatsApp do dono/vendedor (Jonatas). O número é
+// fixo no código porque é o contato de suporte de todas as
+// barbearias que assinarem. Abre em nova aba (no celular, o WhatsApp).
+const SUPPORT_URL = 'https://wa.me/5585992604568?text=Ol%C3%A1!%20Preciso%20de%20ajuda%20com%20o%20AgendaBarber.';
+
 async function api(path, opts = {}) {
   // cache: 'no-store' — a agenda nunca pode vir de cache do navegador:
   // um agendamento novo feito pela página pública tem que aparecer
@@ -118,10 +123,11 @@ function showBlocked(j) {
   $('blocked-body').innerHTML = `
     <h2 style="text-align:center">Seu teste grátis acabou</h2>
     <p style="text-align:center;margin:10px 0">Para continuar usando o AgendaBarber, assine por <b>R$ 27/mês</b>.</p>
-    ${pay ? `<a class="btn gold" style="display:block;text-align:center;text-decoration:none;margin:14px 0" href="${esc(pay)}" target="_blank" rel="noopener">Assinar por R$ 27/mês</a>` : `<p class="muted" style="text-align:center">Para liberar seu acesso, fale com o responsável.</p>`}
+    ${pay ? `<a class="btn gold" style="display:block;text-align:center;text-decoration:none;margin:14px 0" href="${esc(pay)}" target="_blank" rel="noopener">Assinar por R$ 27/mês</a>` : ''}
+    <a class="btn" style="display:block;text-align:center;text-decoration:none;margin:14px 0" href="${SUPPORT_URL}" target="_blank" rel="noopener">Falar com o suporte no WhatsApp</a>
     ${login ? `<p style="text-align:center;margin:10px 0"><b>${isEmail ? 'Seu e-mail cadastrado' : 'Seu login cadastrado'}:</b> ${esc(login)}</p>` : ''}
     <p class="muted" style="text-align:center"><b>Atenção:</b> pague com o mesmo e-mail do seu cadastro no app — é ele que identifica o pagamento e libera o acesso automaticamente. Se pagar com outro e-mail, a liberação pode demorar (precisa de liberação manual).</p>
-    <p class="muted" style="text-align:center;margin-top:10px">Já paguei? Fale com o responsável para liberar seu acesso.</p>
+    <p class="muted" style="text-align:center;margin-top:10px">Já paguei? Fale com o suporte no WhatsApp para liberar seu acesso.</p>
     <button class="btn ghost" style="width:100%;margin-top:16px" onclick="doLogout()">Sair</button>`;
   $('blocked').style.display = 'flex';
 }
@@ -830,6 +836,7 @@ async function loadAdminAccounts() {
     ADMIN_ACCOUNTS = [];
   }
   renderAdminAccounts();
+  loadAdminWebhooks();
 }
 async function adminExtend(id) {
   if (!confirm('Liberar o acesso desta conta por mais 30 dias?')) return;
@@ -845,6 +852,39 @@ async function adminExempt(id, exempt) {
     await api(`/api/admin/accounts/${id}/exempt`, { method: 'POST', body: JSON.stringify({ exempt }) });
     await loadAdminAccounts();
   } catch (err) { alert(err.message); }
+}
+
+// ---------- Avisos de pagamento da Kiwify (só o admin) ----------
+// Pagamentos aprovados sem conta encontrada e reembolsos,
+// chargebacks e cancelamentos para revisar. Carrega junto com a
+// lista de assinaturas; o resto dos avisos (ex.: pix gerado) não
+// aparece aqui porque não precisa de ação.
+let ADMIN_WEBHOOKS = null;
+function webhookLabel(w) {
+  if (w.action === 'unmatched') return 'Pagamento sem conta encontrada';
+  if (w.event_type === 'order_refunded') return 'Reembolso — revisar';
+  if (w.event_type === 'chargeback') return 'Chargeback — revisar';
+  if (w.event_type === 'subscription_canceled') return 'Assinatura cancelada — revisar';
+  return w.event_type;
+}
+function renderAdminWebhooks() {
+  const el = $('admin-webhook-list');
+  if (!el) return;
+  const list = (ADMIN_WEBHOOKS || []).filter((w) => w.action === 'unmatched' || w.action === 'flagged');
+  el.innerHTML = list.length ? `<table><thead><tr><th>Data</th><th>Aviso</th><th>Comprador</th><th>Pedido</th></tr></thead><tbody>${
+    list.map((w) => `<tr><td>${esc(String(w.created_at || '').slice(0, 10))}</td><td>${esc(webhookLabel(w))}${w.account_name ? `<br><span class="muted">${esc(w.account_name)}</span>` : ''}</td><td>${esc(w.customer_name || '')}${w.customer_email ? `<br>${esc(w.customer_email)}` : ''}${w.customer_phone ? `<br>${esc(w.customer_phone)}` : ''}</td><td class="muted">${esc(String(w.order_id || w.subscription_id || '').slice(0, 8))}</td></tr>`).join('')
+  }</tbody></table>` : '<p class="muted">Nenhum aviso pendente.</p>';
+  markScrollables();
+}
+async function loadAdminWebhooks() {
+  if (!ME || !ME.account || !ME.account.is_admin) return;
+  try {
+    const j = await api('/api/admin/webhook-events');
+    ADMIN_WEBHOOKS = j.events || [];
+  } catch (e) {
+    ADMIN_WEBHOOKS = [];
+  }
+  renderAdminWebhooks();
 }
 
 // ---------- Início ----------

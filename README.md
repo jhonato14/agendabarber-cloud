@@ -8,14 +8,14 @@ aparelho.
 
 **Preço da assinatura: R$ 27/mês por barbearia.**
 Conta nova tem **7 dias grátis**; depois, o acesso bloqueia até o
-pagamento. A liberação é manual: o administrador (a conta do dono)
-libera no painel, em Ajustes → Assinaturas, por +30 dias — e marca
-contas como isentas quando quiser. A conta do dono é isenta para
-sempre. O link de pagamento é a variável de ambiente `PAYMENT_URL`
-(ainda sem valor — configurar no Render quando a assinatura da
-Kiwify estiver criada); sem ela, a tela de bloqueio pede para falar
-com o responsável. A liberação automática pelo e-mail do pagamento
-ainda não está integrada.
+pagamento. A liberação é **automática pelo webhook da Kiwify**:
+quando o pagamento é confirmado, a Kiwify avisa o app e o acesso é
+liberado sozinho por +30 dias. O administrador (a conta do dono)
+também pode liberar manualmente no painel, em Ajustes →
+Assinaturas, por +30 dias — e marca contas como isentas quando
+quiser. A conta do dono é isenta para sempre. O link de pagamento é
+a variável de ambiente `PAYMENT_URL`; sem ela, a tela de bloqueio
+pede para falar com o suporte no WhatsApp.
 
 ## O que o app faz
 
@@ -31,6 +31,31 @@ ainda não está integrada.
   isenta. A tela de bloqueio avisa para pagar com o mesmo e-mail do
   cadastro no app, para a liberação ser automática — com outro
   e-mail, a liberação é manual e pode demorar.
+- **Liberação automática (webhook da Kiwify):** `POST
+  /api/webhooks/kiwify` recebe os avisos da Kiwify e libera o acesso
+  sozinho quando o pagamento da assinatura é aprovado (+30 dias a
+  partir de hoje ou do vencimento atual). A assinatura do aviso é
+  HMAC-SHA1 do corpo cru com o token do webhook (`signature` na
+  query); o token é a variável `KIWIFY_WEBHOOK_SECRET` — sem ela,
+  nenhum aviso é aceito. A conta é achada pelo e-mail do comprador
+  igual ao login, ou pelo telefone (com ou sem o 55). Pagamento sem
+  conta aparece em Ajustes → Assinaturas como "Pagamento sem conta
+  encontrada" para liberação manual; reembolso, chargeback e
+  cancelamento são só sinalizados para revisão e nunca bloqueiam a
+  conta sozinhos. Cada aviso é guardado na tabela `webhook_events`
+  (chave `order_id` + tipo do evento, única) para não liberar duas
+  vezes — na renovação chegam dois avisos para o mesmo pedido
+  (`order_approved` + `subscription_renewed`) e só o primeiro
+  libera. Para ligar: na Kiwify, Apps → Webhooks → Criar webhook,
+  com a URL `https://agendabarber-cloud.onrender.com/api/webhooks/kiwify`,
+  só o produto "AgendaBarber — Assinatura Mensal", os gatilhos
+  `compra_aprovada`, `compra_recusada`, `compra_reembolsada`,
+  `chargeback`, `subscription_renewed`, `subscription_late` e
+  `subscription_canceled`, e um token longo e aleatório — o mesmo
+  valor vai para `KIWIFY_WEBHOOK_SECRET` no Render.
+- **Suporte:** botão "Suporte" no topo do painel e na tela de
+  bloqueio, apontando para o WhatsApp do dono
+  (https://wa.me/5585992604568) com mensagem pronta.
 - **Painel da barbearia:** Início, Agenda, Clientes, Serviços,
   Equipe (com comissões), Caixa (entradas/saídas/comissões a pagar),
   Relatórios e Ajustes (nome, WhatsApp e logomarca própria).
@@ -107,7 +132,10 @@ Variáveis de ambiente:
 - `PAYMENT_URL` — link de pagamento da assinatura (Kiwify). É o
   destino do botão "Assinar por R$ 27/mês" na tela de bloqueio.
   Sem ela, o botão não aparece e a tela pede para falar com o
-  responsável.
+  suporte no WhatsApp.
+- `KIWIFY_WEBHOOK_SECRET` — token do webhook da Kiwify (o mesmo
+  cadastrado no webhook no painel da Kiwify). Sem ele, o endpoint
+  `/api/webhooks/kiwify` recusa todos os avisos com 401.
 - `NODE_ENV=production` — ativa cookie seguro (HTTPS).
 
 ## Testes

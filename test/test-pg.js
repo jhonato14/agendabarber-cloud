@@ -6,6 +6,10 @@
 delete process.env.DATABASE_URL;
 process.env.DB_PATH = `/tmp/agendabarber-test-pg-${process.pid}.db`;
 process.env.PORT = '3456';
+// Segredo do webhook da Kiwify nos testes (o servidor lê a variável
+// ao carregar; o mesmo valor está em test/suite.js, que assina os
+// avisos de teste com ele).
+process.env.KIWIFY_WEBHOOK_SECRET = 'kiwify-webhook-test-secret';
 
 const { newDb } = require('pg-mem');
 const dbModule = require('../db');
