@@ -85,6 +85,17 @@ aside{width:248px;background:var(--nav);color:#fff;padding:0 14px 18px;flex-shri
 aside .stripe{margin:0 -14px 16px}
 aside .brand{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.7rem;text-transform:uppercase;letter-spacing:.02em;margin-bottom:2px}
 aside .brand span{color:var(--gold-dark)}
+/* Assinatura da marca: "ojhonato" abaixo de AGENDA BARBER, em estilo de
+   assinatura manuscrita (fonte script), link para o Instagram. */
+.brand-sig{display:block;font-family:"Great Vibes",cursive;font-size:1.35rem;line-height:1.15;color:var(--gold);text-decoration:none;text-transform:none}
+.brand-sig:hover{text-decoration:underline}
+aside .brand-sig,.mobilebrand .brand-sig{color:var(--gold-dark)}
+.authcard .brand-sig{text-align:center;margin:2px 0 10px}
+aside .brand-sig{margin-bottom:14px}
+.mobilebrand .brand-sig{padding:0 16px 10px}
+.brandfoot{text-align:center;margin-top:22px;font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.05rem;text-transform:uppercase;letter-spacing:.02em;color:var(--ink)}
+.brandfoot span{color:var(--gold)}
+.brandfoot .brand-sig{text-align:center;margin-top:2px}
 aside .who{font-size:12px;opacity:.85;margin-bottom:18px;word-break:break-word;white-space:pre-line}
 aside nav button{display:block;width:100%;text-align:left;background:transparent;border:0;color:#e8e9eb;padding:11px 12px;border-radius:9px;margin-bottom:4px;font-weight:600;border-left:3px solid transparent}
 aside nav button .ticon{display:inline-block;margin-right:9px;font-size:19px;vertical-align:-3px}
