@@ -20,6 +20,15 @@ vem depois.)
 - **WhatsApp:** botões Confirmar e Lembrete em cada agendamento,
   abrindo o WhatsApp com a mensagem pronta (nome, serviço, data,
   hora e barbeiro).
+- **Itens extras no atendimento:** no agendamento, o botão "Itens"
+  abre um modal com o serviço base e permite adicionar serviços ou
+  produtos extras (ex.: o cliente agendou o corte e levou uma pomada),
+  escolhendo da tabela de preços ou digitando nome e preço avulso,
+  com quantidade. O total do atendimento é o serviço base + extras;
+  a comissão do barbeiro é só sobre serviços (produto não entra).
+  Não dá para mudar os itens de um agendamento cancelado ou com
+  falta. A página pública de agendamento não muda: o cliente continua
+  agendando um serviço só.
 - **Página pública de agendamento** em `/agendar/<slug>`: mostra
   somente o nome/logomarca, os serviços, os barbeiros e os horários
   livres daquela barbearia (próximos 14 dias, sem domingo,

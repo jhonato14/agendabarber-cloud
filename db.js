@@ -130,6 +130,22 @@ CREATE TABLE IF NOT EXISTS transactions (
   date TEXT NOT NULL,
   category TEXT DEFAULT ''
 );
+
+-- Itens extras do agendamento: serviços ou produtos adicionados pelo
+-- barbeiro no atendimento (ex.: o cliente agendou só o corte e levou
+-- uma pomada). O serviço original do agendamento continua como está;
+-- o total do atendimento é o serviço base + os extras, e a comissão
+-- do barbeiro é só sobre serviços (produto não entra na comissão).
+CREATE TABLE IF NOT EXISTS appointment_items (
+  id SERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  appointment_id INTEGER NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 // ---------- Backend Postgres ----------
@@ -171,7 +187,7 @@ function createPgBackend(pool) {
           let sql = pgSql;
           let returning = false;
           const m = /^\s*insert\s+into\s+"?(\w+)/i.exec(sql);
-          if (m && ['accounts', 'services', 'barbers', 'barber_logins', 'clients', 'appointments', 'transactions'].includes(m[1].toLowerCase()) && !/returning\b/i.test(sql)) {
+          if (m && ['accounts', 'services', 'barbers', 'barber_logins', 'clients', 'appointments', 'appointment_items', 'transactions'].includes(m[1].toLowerCase()) && !/returning\b/i.test(sql)) {
             sql += ' RETURNING id';
             returning = true;
           }
@@ -272,6 +288,17 @@ CREATE TABLE IF NOT EXISTS transactions (
   amount REAL NOT NULL,
   date TEXT NOT NULL,
   category TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS appointment_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  appointment_id INTEGER NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  price REAL NOT NULL DEFAULT 0,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
 

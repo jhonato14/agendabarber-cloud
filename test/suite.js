@@ -167,6 +167,73 @@ async function runTests(base) {
   check('comissão do João é 40% (base do cálculo nomeado)', joao && Number(joao.commission) === 40 && joao.name === 'João', JSON.stringify(joao));
   check('comissão esperada: R$ 40 x 40% = R$ 16,00', Number(done.service_price) * Number(joao.commission) / 100 === 16);
 
+  // ---------- 4b. Itens extras do agendamento ----------
+  // O cliente agenda um serviço só; no atendimento, o barbeiro adiciona
+  // serviços ou produtos extras. Total = base + extras; comissão só
+  // sobre serviços (produto não entra).
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'servico', name: 'Pigmentação', price: 20, quantity: 1 }, ownerCookie);
+  check('dono adiciona serviço extra -> 201', r.status === 201, `status ${r.status} ${JSON.stringify(r.data)}`);
+  const itemSvcId = r.data && r.data.id;
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'produto', name: 'Pomada modeladora', price: 30, quantity: 2 }, ownerCookie);
+  check('dono adiciona produto extra (qtd 2) -> 201', r.status === 201, `status ${r.status}`);
+  const itemProdId = r.data && r.data.id;
+
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const aJoao = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('agendamento traz os 2 itens extras', aJoao && aJoao.items && aJoao.items.length === 2, JSON.stringify(aJoao && aJoao.items));
+  check('total = 40 + 20 + 30x2 = 120', aJoao && Number(aJoao.total) === 120, JSON.stringify(aJoao && aJoao.total));
+  check('total de serviços = 40 + 20 = 60', aJoao && Number(aJoao.service_total) === 60, JSON.stringify(aJoao && aJoao.service_total));
+  check('total de produtos = 30x2 = 60', aJoao && Number(aJoao.product_total) === 60, JSON.stringify(aJoao && aJoao.product_total));
+  check('comissão do João: 60 x 40% = 24 (produto fora)', aJoao && Number(aJoao.service_total) * Number(joao.commission) / 100 === 24, JSON.stringify(aJoao && aJoao.service_total));
+
+  r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, { type: 'servico', name: 'Sobrancelha', price: 15, quantity: 1 }, barberCookie);
+  check('barbeiro adiciona item no próprio agendamento -> 201', r.status === 201, `status ${r.status}`);
+  r = await api(base, 'POST', `/api/appointments/${apptMariaId}/items`, { type: 'servico', name: 'X', price: 10, quantity: 1 }, barberCookie);
+  check('barbeiro adiciona item no agendamento de outro -> 403', r.status === 403, `status ${r.status}`);
+
+  for (const [label, body] of [
+    ['tipo inválido', { type: 'outro', name: 'X', price: 10, quantity: 1 }],
+    ['preço negativo', { type: 'servico', name: 'X', price: -5, quantity: 1 }],
+    ['quantidade 0', { type: 'servico', name: 'X', price: 10, quantity: 0 }],
+    ['nome vazio', { type: 'servico', name: '', price: 10, quantity: 1 }],
+  ]) {
+    r = await api(base, 'POST', `/api/appointments/${apptJoaoId}/items`, body, ownerCookie);
+    check(`item inválido (${label}) -> 400`, r.status === 400, `status ${r.status}`);
+  }
+
+  r = await api(base, 'GET', '/api/data', undefined, barberCookie);
+  const aJoaoBarber = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('barbeiro vê itens e total no próprio agendamento', aJoaoBarber && aJoaoBarber.items && aJoaoBarber.items.length === 3 && Number(aJoaoBarber.total) === 135, JSON.stringify(aJoaoBarber && { n: aJoaoBarber.items && aJoaoBarber.items.length, t: aJoaoBarber.total }));
+
+  r = await api(base, 'DELETE', `/api/appointments/${apptJoaoId}/items/${itemProdId}`, undefined, ownerCookie);
+  check('dono remove produto extra -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'GET', '/api/data', undefined, ownerCookie);
+  const aJoao2 = r.data.appointments.find((a) => a.id === apptJoaoId);
+  check('após remover o produto: total 75, serviços 75, produtos 0', aJoao2 && Number(aJoao2.total) === 75 && Number(aJoao2.service_total) === 75 && Number(aJoao2.product_total) === 0, JSON.stringify(aJoao2 && { t: aJoao2.total, s: aJoao2.service_total, p: aJoao2.product_total }));
+
+  r = await api(base, 'POST', `/api/appointments/${apptMariaId}/items`, { type: 'produto', name: 'Shampoo', price: 25, quantity: 1 }, ownerCookie);
+  check('dono adiciona item no agendamento da Maria -> 201', r.status === 201, `status ${r.status}`);
+  const itemMariaId = r.data && r.data.id;
+  r = await api(base, 'DELETE', `/api/appointments/${apptMariaId}/items/${itemMariaId}`, undefined, barberCookie);
+  check('barbeiro remove item do agendamento de outro -> 403', r.status === 403, `status ${r.status}`);
+  r = await api(base, 'DELETE', `/api/appointments/${apptMariaId}/items/${itemMariaId}`, undefined, ownerCookie);
+  check('dono remove item da Maria -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'DELETE', `/api/appointments/${apptMariaId}/items/${itemMariaId}`, undefined, ownerCookie);
+  check('remover item já removido -> 404', r.status === 404, `status ${r.status}`);
+  r = await api(base, 'DELETE', `/api/appointments/99999/items/${itemSvcId}`, undefined, ownerCookie);
+  check('remover item de agendamento inexistente -> 404', r.status === 404, `status ${r.status}`);
+
+  // Agendamento cancelado: não aceita mudar os itens.
+  r = await api(base, 'POST', '/api/appointments', { client_name: 'Cance', service_id: degrade.id, date, time: '18:30' }, ownerCookie);
+  check('agendamento para teste de cancelado -> 201', r.status === 201, `status ${r.status}`);
+  const apptCancelId = r.data && r.data.id;
+  r = await api(base, 'PUT', `/api/appointments/${apptCancelId}/status`, { status: 'cancelado' }, ownerCookie);
+  check('cancelar agendamento -> 200', r.status === 200, `status ${r.status}`);
+  r = await api(base, 'POST', `/api/appointments/${apptCancelId}/items`, { type: 'servico', name: 'X', price: 10, quantity: 1 }, ownerCookie);
+  check('adicionar item em agendamento cancelado -> 409', r.status === 409, `status ${r.status}`);
+  r = await api(base, 'DELETE', `/api/appointments/${apptCancelId}/items/${itemSvcId}`, undefined, ownerCookie);
+  check('remover item em agendamento cancelado -> 409', r.status === 409, `status ${r.status}`);
+
   // ---------- 5. Página pública: slots, reserva e cancelamento ----------
   r = await api(base, 'GET', `/api/public/${slugA}`);
   check('página pública da barbearia -> 200', r.status === 200 && r.data && r.data.services.length === 5, `status ${r.status}`);

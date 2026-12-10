@@ -222,7 +222,52 @@ app.put('/api/auth/password', ah(auth), ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// ============================== DADOS DA CONTA ==============================
+// ---------- Itens extras do agendamento ----------
+// O cliente agenda um serviço só; no atendimento, o barbeiro pode
+// adicionar serviços ou produtos extras (ex.: o cliente agendou o
+// corte e levou uma pomada). O total do atendimento é o preço do
+// serviço base + a soma dos extras; a comissão do barbeiro é só sobre
+// serviços (serviço base + extras de serviço) — produto vendido não
+// entra na comissão. Os totais vão junto de cada agendamento no
+// /api/data, para o painel não precisar calcular nada sozinho.
+async function attachItems(accountId, appointments, barberId) {
+  const rows = barberId
+    ? await db.prepare(`SELECT ai.* FROM appointment_items ai JOIN appointments a ON a.id = ai.appointment_id
+        WHERE a.account_id = ? AND a.barber_id = ? ORDER BY ai.id`).all(accountId, barberId)
+    : await db.prepare('SELECT * FROM appointment_items WHERE account_id = ? ORDER BY id').all(accountId);
+  const byAppt = {};
+  for (const it of rows) (byAppt[it.appointment_id] = byAppt[it.appointment_id] || []).push(it);
+  for (const a of appointments) {
+    const items = byAppt[a.id] || [];
+    a.items = items;
+    const svc = items.filter((i) => i.type === 'servico').reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0);
+    const prod = items.filter((i) => i.type === 'produto').reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0);
+    const base = Number(a.service_price) || 0;
+    a.service_total = base + svc;
+    a.product_total = prod;
+    a.total = base + svc + prod;
+  }
+  return appointments;
+}
+
+// Dono mexe nos itens de qualquer agendamento; o barbeiro logado só
+// nos próprios (403 nos demais). Não dá para mudar os itens de um
+// agendamento cancelado ou com falta.
+async function loadApptForItems(req, res) {
+  const appt = await db.prepare('SELECT id, barber_id, status FROM appointments WHERE id = ? AND account_id = ?').get(req.params.id, req.account.id);
+  if (!appt) { res.status(404).json({ error: 'Agendamento não encontrado.' }); return null; }
+  if (req.role === 'barber' && appt.barber_id !== req.barber.id) {
+    res.status(403).json({ error: 'Esse agendamento não é seu.' });
+    return null;
+  }
+  if (['cancelado', 'faltou'].includes(appt.status)) {
+    res.status(409).json({ error: 'Não dá para mudar os itens de um agendamento cancelado ou com falta.' });
+    return null;
+  }
+  return appt;
+}
+
+// ---------- DADOS DA CONTA ----------
 // Tudo filtrado por account_id: uma conta nunca vê dados de outra.
 // O barbeiro vê SÓ os próprios agendamentos e o próprio cadastro —
 // nada de clientes, serviços, caixa, transações ou outros barbeiros.
@@ -243,7 +288,7 @@ app.get('/api/data', ah(auth), ah(async (req, res) => {
       services: [],
       barbers: [req.barber],
       clients: [],
-      appointments: await appts('AND a.barber_id = ?', [req.barber.id]),
+      appointments: await attachItems(id, await appts('AND a.barber_id = ?', [req.barber.id]), req.barber.id),
       transactions: [],
     });
   }
@@ -255,7 +300,7 @@ app.get('/api/data', ah(auth), ah(async (req, res) => {
       LEFT JOIN barber_logins bl ON bl.barber_id = b.id
       WHERE b.account_id = ? ORDER BY b.name`).all(id),
     clients: await q('SELECT * FROM clients WHERE account_id = ? ORDER BY name'),
-    appointments: await appts('', []),
+    appointments: await attachItems(id, await appts('', []), null),
     transactions: await q('SELECT * FROM transactions WHERE account_id = ? ORDER BY date DESC, id DESC'),
   });
 }));
@@ -464,6 +509,30 @@ app.put('/api/appointments/:id/status', ah(auth), ah(async (req, res) => {
 app.delete('/api/appointments/:id', ah(auth), requireOwner, ah(async (req, res) => {
   const info = await db.prepare('DELETE FROM appointments WHERE id = ? AND account_id = ?').run(req.params.id, req.account.id);
   if (!info.changes) return res.status(404).json({ error: 'Agendamento não encontrado.' });
+  res.json({ ok: true });
+}));
+
+app.post('/api/appointments/:id/items', ah(auth), ah(async (req, res) => {
+  const appt = await loadApptForItems(req, res);
+  if (!appt) return;
+  const { type, name, price, quantity } = req.body || {};
+  if (!['servico', 'produto'].includes(type)) return res.status(400).json({ error: 'Tipo inválido: escolha serviço ou produto.' });
+  if (!name || !String(name).trim()) return res.status(400).json({ error: 'Informe o nome do item.' });
+  const p = Number(price);
+  if (!Number.isFinite(p) || p < 0) return res.status(400).json({ error: 'Preço inválido.' });
+  const q = Number(quantity);
+  if (!Number.isInteger(q) || q < 1) return res.status(400).json({ error: 'Quantidade inválida.' });
+  const info = await db.prepare(
+    'INSERT INTO appointment_items (account_id, appointment_id, type, name, price, quantity) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(req.account.id, appt.id, type, String(name).trim(), p, q);
+  res.status(201).json({ ok: true, id: info.lastInsertRowid });
+}));
+
+app.delete('/api/appointments/:id/items/:itemId', ah(auth), ah(async (req, res) => {
+  const appt = await loadApptForItems(req, res);
+  if (!appt) return;
+  const info = await db.prepare('DELETE FROM appointment_items WHERE id = ? AND appointment_id = ? AND account_id = ?').run(req.params.itemId, appt.id, req.account.id);
+  if (!info.changes) return res.status(404).json({ error: 'Item não encontrado.' });
   res.json({ ok: true });
 }));
 

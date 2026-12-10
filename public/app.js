@@ -10,6 +10,12 @@ const BRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', c
 const todayStr = () => { const d = new Date(); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Total do atendimento: serviço base + extras (serviços e produtos).
+// A comissão do barbeiro é só sobre serviços (base + extras de
+// serviço); produto vendido não entra na comissão. Os totais já vêm
+// calculados do servidor; o fallback é só segurança.
+const apptTotal = (a) => a.total != null ? Number(a.total) : Number(a.service_price || 0);
+const apptServiceTotal = (a) => a.service_total != null ? Number(a.service_total) : Number(a.service_price || 0);
 // Iniciais do nome (para o círculo quando o barbeiro não tem foto).
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 // Avatar do barbeiro: foto em círculo grande e visível, ou círculo com
@@ -214,14 +220,15 @@ function apptActions(a) {
     ${a.status === 'confirmado' ? `<button class="btn sm gold" onclick="setStatus(${a.id},'concluído')">Concluir</button>` : ''}
     ${['agendado', 'confirmado'].includes(a.status) ? `<button class="btn sm ghost" onclick="setStatus(${a.id},'faltou')">Faltou</button>
     <button class="btn sm danger" onclick="setStatus(${a.id},'cancelado')">Cancelar</button>` : ''}
+    <button class="btn sm" onclick="openApptItems(${a.id})">Itens</button>
     <button class="btn sm ghost" onclick='waConfirm(${JSON.stringify(a).replace(/'/g, '&#39;')})'>Confirmar no WhatsApp</button>
     <button class="btn sm ghost" onclick='waRemind(${JSON.stringify(a).replace(/'/g, '&#39;')})'>Lembrete no WhatsApp</button>
   </div>`;
 }
 function apptTable(list) {
   if (!list.length) return '<p class="muted">Nenhum agendamento.</p>';
-  return `<table><thead><tr><th>Data</th><th>Hora</th><th>Cliente</th><th>Serviço</th><th>Barbeiro</th><th>Status</th><th>Ações</th></tr></thead><tbody>${
-    list.map((a) => `<tr><td>${fmtDate(a.date)}</td><td>${a.time}</td><td>${esc(a.client_name)}<br><span class="muted">${esc(a.client_phone)}</span></td><td>${esc(a.service_name)}<br><span class="muted">${BRL(a.service_price)}</span></td><td>${esc(a.barber_name || '—')}</td><td>${statusBadge(a.status)}</td><td>${apptActions(a)}</td></tr>`).join('')
+  return `<table><thead><tr><th>Data</th><th>Hora</th><th>Cliente</th><th>Serviço</th><th>Barbeiro</th><th>Total</th><th>Status</th><th>Ações</th></tr></thead><tbody>${
+    list.map((a) => `<tr><td>${fmtDate(a.date)}</td><td>${a.time}</td><td>${esc(a.client_name)}<br><span class="muted">${esc(a.client_phone)}</span></td><td>${esc(a.service_name)}<br><span class="muted">${BRL(a.service_price)}</span></td><td>${esc(a.barber_name || '—')}</td><td>${BRL(apptTotal(a))}${(a.items && a.items.length) ? `<br><span class="muted">+ ${a.items.length} ${a.items.length > 1 ? 'itens' : 'item'}</span>` : ''}</td><td>${statusBadge(a.status)}</td><td>${apptActions(a)}</td></tr>`).join('')
   }</tbody></table>`;
 }
 function renderAll() {
@@ -288,12 +295,14 @@ function renderAll() {
   const month = today.slice(0, 7);
   const inc = DATA.transactions.filter((t) => t.type === 'income' && t.date.startsWith(month)).reduce((s, t) => s + t.amount, 0);
   const exp = DATA.transactions.filter((t) => t.type === 'expense' && t.date.startsWith(month)).reduce((s, t) => s + t.amount, 0);
+  // Comissão: só sobre serviços (serviço base + extras de serviço);
+  // produto vendido não entra na comissão do barbeiro.
   const comm = DATA.appointments.filter((x) => x.status === 'concluído' && x.date.startsWith(month) && x.barber_id)
-    .reduce((s, x) => { const b = DATA.barbers.find((bb) => bb.id === x.barber_id); return s + (x.service_price * (b ? b.commission : 0) / 100); }, 0);
+    .reduce((s, x) => { const b = DATA.barbers.find((bb) => bb.id === x.barber_id); return s + (apptServiceTotal(x) * (b ? b.commission : 0) / 100); }, 0);
   // Comissão nomeada por barbeiro, para identificar de quem é cada valor.
   const commByBarber = DATA.barbers.map((b) => {
     const list = DATA.appointments.filter((x) => x.status === 'concluído' && x.date.startsWith(month) && x.barber_id === b.id);
-    return { name: b.name, pct: b.commission, count: list.length, value: list.reduce((s, x) => s + x.service_price * b.commission / 100, 0) };
+    return { name: b.name, pct: b.commission, count: list.length, value: list.reduce((s, x) => s + apptServiceTotal(x) * b.commission / 100, 0) };
   }).filter((c) => c.count > 0);
   $('cash-summary').innerHTML = `<div class="grid c3">
     <div class="stat"><b>${BRL(inc)}</b><span>Entradas no mês</span></div>
@@ -309,10 +318,12 @@ function renderAll() {
   }</tbody></table>` : '<p class="muted">Nenhum lançamento.</p>';
 
   // Relatórios
-  const rev = done.reduce((s, x) => s + x.service_price, 0);
+  // Relatórios: o faturamento de um atendimento concluído é o total
+  // (serviço base + extras); a comissão continua só sobre serviços.
+  const rev = done.reduce((s, x) => s + apptTotal(x), 0);
   const perBarber = DATA.barbers.map((b) => {
     const list = done.filter((x) => x.barber_id === b.id);
-    return `<tr><td>${esc(b.name)}</td><td>${list.length}</td><td>${BRL(list.reduce((s, x) => s + x.service_price, 0))}</td><td>${BRL(list.reduce((s, x) => s + x.service_price * b.commission / 100, 0))}</td></tr>`;
+    return `<tr><td>${esc(b.name)}</td><td>${list.length}</td><td>${BRL(list.reduce((s, x) => s + apptTotal(x), 0))}</td><td>${BRL(list.reduce((s, x) => s + apptServiceTotal(x) * b.commission / 100, 0))}</td></tr>`;
   }).join('');
   const topSvc = {};
   done.forEach((x) => { topSvc[x.service_name] = (topSvc[x.service_name] || 0) + 1; });
@@ -333,11 +344,11 @@ function renderAll() {
   if (me) {
     const myDone = DATA.appointments.filter((x) => x.status === 'concluído');
     const myMonth = myDone.filter((x) => x.date.startsWith(today.slice(0, 7)));
-    const commOf = (list) => list.reduce((s, x) => s + x.service_price * me.commission / 100, 0);
-    const revOf = (list) => list.reduce((s, x) => s + x.service_price, 0);
+    const commOf = (list) => list.reduce((s, x) => s + apptServiceTotal(x) * me.commission / 100, 0);
+    const revOf = (list) => list.reduce((s, x) => s + apptTotal(x), 0);
     $('my-commission').innerHTML = `
       <h2>Comissão de ${esc(me.name)}</h2>
-      <p class="muted" style="margin-bottom:14px">Você recebe ${me.commission}% sobre cada serviço concluído.</p>
+      <p class="muted" style="margin-bottom:14px">Você recebe ${me.commission}% sobre cada serviço concluído. Produtos vendidos não entram na comissão.</p>
       <div class="grid c3">
         <div class="stat"><b>${myMonth.length}</b><span>Atendimentos concluídos no mês</span></div>
         <div class="stat"><b>${BRL(revOf(myMonth))}</b><span>Faturamento dos seus serviços no mês</span></div>
@@ -346,7 +357,7 @@ function renderAll() {
       </div>
       <h3 style="margin:16px 0 8px">Seus atendimentos concluídos</h3>
       ${myDone.length ? `<div class="scrollwrap"><div class="scroller"><table><thead><tr><th>Data</th><th>Cliente</th><th>Serviço</th><th>Valor</th><th>Comissão de ${esc(me.name)}</th></tr></thead><tbody>${
-        myDone.sort((x, y) => (y.date + y.time).localeCompare(x.date + x.time)).map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.client_name)}</td><td>${esc(x.service_name)}</td><td>${BRL(x.service_price)}</td><td>${BRL(x.service_price * me.commission / 100)}</td></tr>`).join('')
+        myDone.sort((x, y) => (y.date + y.time).localeCompare(x.date + x.time)).map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.client_name)}</td><td>${esc(x.service_name)}</td><td>${BRL(apptTotal(x))}</td><td>${BRL(apptServiceTotal(x) * me.commission / 100)}</td></tr>`).join('')
       }</tbody></table></div><div class="swipe-hint">Arraste para o lado →</div></div>` : '<p class="muted">Nenhum atendimento concluído ainda.</p>'}`;
   }
 
@@ -369,6 +380,88 @@ async function delItem(kind, id) {
   try {
     await api(`/api/${kind}/${id}`, { method: 'DELETE' });
     await loadData();
+  } catch (err) { alert(err.message); }
+}
+
+// ---------- Itens extras do atendimento ----------
+// O cliente agenda um serviço só; no atendimento, o barbeiro abre
+// "Itens" no agendamento e adiciona serviços ou produtos extras
+// (ex.: o cliente agendou o corte e levou uma pomada). O total do
+// atendimento já vem calculado do servidor e aparece no modal e na
+// lista da agenda. O barbeiro só vê/adiciona itens nos próprios
+// agendamentos; o dono, em qualquer um.
+let editingApptId = null;
+function openApptItems(id) {
+  const a = (DATA?.appointments || []).find((x) => x.id === id);
+  if (!a) return;
+  editingApptId = id;
+  renderApptItemsModal(a);
+}
+function renderApptItemsModal(a) {
+  const blocked = ['cancelado', 'faltou'].includes(a.status);
+  const items = a.items || [];
+  $('modal-box').innerHTML = `<h2>Itens do atendimento</h2>
+    <p class="muted">${esc(a.client_name)} — ${esc(a.service_name)} — ${fmtDate(a.date)} às ${a.time} ${statusBadge(a.status)}</p>
+    <table><thead><tr><th>Item</th><th>Tipo</th><th>Qtd.</th><th>Preço</th><th></th></tr></thead><tbody>
+      <tr><td>${esc(a.service_name)}</td><td>Serviço</td><td>1</td><td>${BRL(a.service_price)}</td><td><span class="muted">base</span></td></tr>
+      ${items.map((it) => `<tr><td>${esc(it.name)}</td><td>${it.type === 'servico' ? 'Serviço' : 'Produto'}</td><td>${it.quantity}</td><td>${BRL(it.price * it.quantity)}</td><td>${blocked ? '' : `<button class="btn sm danger" onclick="removeApptItem(${it.id})">Remover</button>`}</td></tr>`).join('')}
+    </tbody></table>
+    <p style="margin-top:10px"><b>Total do atendimento: ${BRL(apptTotal(a))}</b></p>
+    ${blocked
+      ? `<p class="muted">Agendamento ${a.status}: não dá para adicionar itens.</p><div class="row" style="margin-top:14px"><button class="btn ghost" onclick="closeModal()">Fechar</button></div>`
+      : `<h3 style="margin-top:14px">Adicionar item</h3>
+    <form onsubmit="addApptItem(event)">
+      <label>Item da tabela de preços (opcional)</label>
+      <select id="ai-source" onchange="fillApptItemFromService()">
+        <option value="">Avulso — digitar nome e preço</option>
+        ${DATA.services.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)} — ${BRL(s.price)}</option>`).join('')}
+      </select>
+      <div class="grid c2" style="margin-top:8px">
+        <div><label>Tipo</label><select id="ai-type"><option value="servico">Serviço</option><option value="produto">Produto</option></select></div>
+        <div><label>Quantidade</label><input id="ai-qty" type="number" min="1" step="1" value="1" required></div>
+      </div>
+      <label>Nome do item</label><input id="ai-name" required placeholder="Ex.: Pigmentação, Pomada modeladora">
+      <label>Preço (R$)</label><input id="ai-price" type="number" min="0" step="0.01" required placeholder="0,00">
+      <div class="row" style="margin-top:14px"><button class="btn">Adicionar</button><button type="button" class="btn ghost" onclick="closeModal()">Fechar</button></div>
+    </form>`}`;
+  $('modal').classList.add('on');
+}
+// Escolher um serviço da tabela preenche nome, preço e tipo; o
+// barbeiro pode ajustar o preço na hora se precisar (ex.: desconto).
+// O barbeiro logado não recebe a tabela (visão restrita), então para
+// ele só existe a opção avulsa.
+function fillApptItemFromService() {
+  const id = Number($('ai-source').value);
+  if (!id) return;
+  const s = (DATA?.services || []).find((x) => x.id === id);
+  if (!s) return;
+  $('ai-name').value = s.name;
+  $('ai-price').value = s.price;
+  $('ai-type').value = 'servico';
+}
+async function addApptItem(e) {
+  e.preventDefault();
+  const id = editingApptId;
+  try {
+    await api(`/api/appointments/${id}/items`, { method: 'POST', body: JSON.stringify({
+      type: $('ai-type').value,
+      name: $('ai-name').value.trim(),
+      price: Number($('ai-price').value),
+      quantity: Number($('ai-qty').value),
+    }) });
+    await loadData();
+    const a = (DATA?.appointments || []).find((x) => x.id === id);
+    if (a) renderApptItemsModal(a);
+  } catch (err) { alert(err.message); }
+}
+async function removeApptItem(itemId) {
+  if (!confirm('Remover este item?')) return;
+  const id = editingApptId;
+  try {
+    await api(`/api/appointments/${id}/items/${itemId}`, { method: 'DELETE' });
+    await loadData();
+    const a = (DATA?.appointments || []).find((x) => x.id === id);
+    if (a) renderApptItemsModal(a);
   } catch (err) { alert(err.message); }
 }
 // ---------- Acesso exclusivo do barbeiro (só o dono gerencia) ----------
