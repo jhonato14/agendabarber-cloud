@@ -58,14 +58,14 @@
     <div class="brand">Agenda<span>Barber</span></div>
     <div class="who" id="who"></div>
     <nav>
-      <button data-sec="home" class="active" onclick="go('home')">Início</button>
-      <button data-sec="agenda" onclick="go('agenda')">Agenda</button>
-      <button data-sec="clientes" onclick="go('clientes')">Clientes</button>
-      <button data-sec="servicos" onclick="go('servicos')">Serviços</button>
-      <button data-sec="equipe" onclick="go('equipe')">Equipe</button>
-      <button data-sec="caixa" onclick="go('caixa')">Caixa</button>
-      <button data-sec="relatorios" onclick="go('relatorios')">Relatórios</button>
-      <button data-sec="ajustes" onclick="go('ajustes')">Ajustes</button>
+      <button data-sec="home" class="active" onclick="go('home')"><span class="ticon">🏠</span><span class="tlabel">Início</span></button>
+      <button data-sec="agenda" onclick="go('agenda')"><span class="ticon">📅</span><span class="tlabel">Agenda</span></button>
+      <button data-sec="clientes" onclick="go('clientes')"><span class="ticon">👥</span><span class="tlabel">Clientes</span></button>
+      <button data-sec="servicos" onclick="go('servicos')"><span class="ticon">✂️</span><span class="tlabel">Serviços</span></button>
+      <button data-sec="equipe" onclick="go('equipe')"><span class="ticon">💈</span><span class="tlabel">Equipe</span></button>
+      <button data-sec="caixa" onclick="go('caixa')"><span class="ticon">💰</span><span class="tlabel">Caixa</span></button>
+      <button data-sec="relatorios" onclick="go('relatorios')"><span class="ticon">📊</span><span class="tlabel">Relatórios</span></button>
+      <button data-sec="ajustes" onclick="go('ajustes')"><span class="ticon">⚙️</span><span class="tlabel">Ajustes</span></button>
     </nav>
     <button class="btn ghost logout" onclick="doLogout()">Sair</button>
   </aside>
@@ -89,7 +89,10 @@
       <div class="card">
         <h2>Novo agendamento</h2>
         <form onsubmit="createAppointment(event)" class="grid c2">
-          <div><label>Cliente</label><select id="ap-client" required></select></div>
+          <div><label>Nome do cliente</label><input id="ap-client-name" list="ap-clients-name" required placeholder="Digite o nome do cliente" autocomplete="off" oninput="fillApPhone()"></div>
+          <div><label>WhatsApp/telefone (opcional)</label><input id="ap-client-phone" list="ap-clients-phone" inputmode="tel" placeholder="(11) 99999-9999" autocomplete="off"></div>
+          <datalist id="ap-clients-name"></datalist>
+          <datalist id="ap-clients-phone"></datalist>
           <div><label>Serviço</label><select id="ap-service" required></select></div>
           <div><label>Barbeiro</label><select id="ap-barber"></select></div>
           <div><label>Data</label><input id="ap-date" type="date" required></div>
@@ -188,14 +191,14 @@
     </section>
   </main>
   <nav class="tabbar">
-    <button data-sec="home" class="active" onclick="go('home')">Início</button>
-    <button data-sec="agenda" onclick="go('agenda')">Agenda</button>
-    <button data-sec="clientes" onclick="go('clientes')">Clientes</button>
-    <button data-sec="servicos" onclick="go('servicos')">Serviços</button>
-    <button data-sec="equipe" onclick="go('equipe')">Equipe</button>
-    <button data-sec="caixa" onclick="go('caixa')">Caixa</button>
-    <button data-sec="relatorios" onclick="go('relatorios')">Relatórios</button>
-    <button data-sec="ajustes" onclick="go('ajustes')">Ajustes</button>
+    <button data-sec="home" class="active" onclick="go('home')"><span class="ticon">🏠</span><span class="tlabel">Início</span></button>
+    <button data-sec="agenda" onclick="go('agenda')"><span class="ticon">📅</span><span class="tlabel">Agenda</span></button>
+    <button data-sec="clientes" onclick="go('clientes')"><span class="ticon">👥</span><span class="tlabel">Clientes</span></button>
+    <button data-sec="servicos" onclick="go('servicos')"><span class="ticon">✂️</span><span class="tlabel">Serviços</span></button>
+    <button data-sec="equipe" onclick="go('equipe')"><span class="ticon">💈</span><span class="tlabel">Equipe</span></button>
+    <button data-sec="caixa" onclick="go('caixa')"><span class="ticon">💰</span><span class="tlabel">Caixa</span></button>
+    <button data-sec="relatorios" onclick="go('relatorios')"><span class="ticon">📊</span><span class="tlabel">Relatórios</span></button>
+    <button data-sec="ajustes" onclick="go('ajustes')"><span class="ticon">⚙️</span><span class="tlabel">Ajustes</span></button>
   </nav>
 </div>
 

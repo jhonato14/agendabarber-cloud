@@ -157,8 +157,10 @@ function renderAll() {
     <div class="card stat"><b>${DATA.clients.length}</b><span>Clientes</span></div>`;
   $('today-list').innerHTML = apptTable(todays.sort((x, y) => x.time.localeCompare(y.time)));
 
-  // Agenda
-  $('ap-client').innerHTML = DATA.clients.map((c) => `<option value="${c.id}">${esc(c.name)} — ${esc(c.phone)}</option>`).join('');
+  // Agenda: nome e telefone digitados; o datalist sugere os clientes
+  // já cadastrados e, ao escolher um nome, o telefone completa sozinho.
+  $('ap-clients-name').innerHTML = DATA.clients.map((c) => `<option value="${esc(c.name)}" label="${esc(c.phone || '')}"></option>`).join('');
+  $('ap-clients-phone').innerHTML = DATA.clients.filter((c) => c.phone).map((c) => `<option value="${esc(c.phone)}" label="${esc(c.name)}"></option>`).join('');
   $('ap-service').innerHTML = DATA.services.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)} — ${BRL(s.price)}</option>`).join('');
   $('ap-barber').innerHTML = `<option value="">Sem preferência</option>` + DATA.barbers.filter((b) => b.active).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
   if (!$('ap-date').value) $('ap-date').value = today;
@@ -232,15 +234,23 @@ async function delItem(kind, id) {
   await api(`/api/${kind}/${id}`, { method: 'DELETE' });
   await loadData();
 }
+function fillApPhone() {
+  const name = $('ap-client-name').value.trim().toLowerCase();
+  if (!name) return;
+  const c = (DATA?.clients || []).find((x) => x.name.toLowerCase() === name);
+  if (c && c.phone && !$('ap-client-phone').value) $('ap-client-phone').value = c.phone;
+}
 async function createAppointment(e) {
   e.preventDefault();
   try {
     await api('/api/appointments', { method: 'POST', body: JSON.stringify({
-      client_id: Number($('ap-client').value), service_id: Number($('ap-service').value),
+      client_name: $('ap-client-name').value.trim(),
+      client_phone: $('ap-client-phone').value.replace(/\D/g, ''),
+      service_id: Number($('ap-service').value),
       barber_id: $('ap-barber').value ? Number($('ap-barber').value) : null,
       date: $('ap-date').value, time: $('ap-time').value, notes: $('ap-notes').value,
     }) });
-    $('ap-notes').value = '';
+    $('ap-client-name').value = ''; $('ap-client-phone').value = ''; $('ap-notes').value = '';
     await loadData();
   } catch (err) { alert(err.message); }
 }

@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS clients (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  phone TEXT NOT NULL,
+  phone TEXT, -- opcional: cliente pode ser criado sem telefone (NULL)
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(account_id, phone)
 );
@@ -76,6 +76,31 @@ CREATE TABLE IF NOT EXISTS transactions (
   category TEXT DEFAULT ''
 );
 `);
+
+// Migração: telefone do cliente passa a ser opcional (era NOT NULL).
+// Com phone NOT NULL, um cliente sem telefone teria que usar '' — e o
+// UNIQUE(account_id, phone) barraria o segundo cliente sem telefone.
+// Com NULL, o SQLite aceita vários NULLs no UNIQUE. Bancos antigos são
+// recriados com '' convertido para NULL; dados existentes não se perdem.
+const _phoneCol = db.prepare("SELECT `notnull` FROM pragma_table_info('clients') WHERE name = 'phone'").get();
+if (_phoneCol && _phoneCol.notnull === 1) {
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec(`
+    CREATE TABLE clients_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      phone TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(account_id, phone)
+    );
+    INSERT INTO clients_new (id, account_id, name, phone, created_at)
+      SELECT id, account_id, name, NULLIF(phone, ''), created_at FROM clients;
+    DROP TABLE clients;
+    ALTER TABLE clients_new RENAME TO clients;
+  `);
+  db.exec('PRAGMA foreign_keys = ON');
+}
 
 const DEFAULT_SERVICES = [
   { name: 'Corte social', price: 35, duration_min: 30 },

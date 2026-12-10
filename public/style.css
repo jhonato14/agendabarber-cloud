@@ -72,6 +72,7 @@ aside .brand{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;fo
 aside .brand span{color:var(--gold-dark)}
 aside .who{font-size:12px;opacity:.85;margin-bottom:18px;word-break:break-word;white-space:pre-line}
 aside nav button{display:block;width:100%;text-align:left;background:transparent;border:0;color:#e8e9eb;padding:11px 12px;border-radius:9px;margin-bottom:4px;font-weight:600;border-left:3px solid transparent}
+aside nav button .ticon{display:inline-block;margin-right:9px;font-size:19px;vertical-align:-3px}
 aside nav button.active,aside nav button:hover{background:rgba(217,171,60,.16);border-left-color:var(--gold-dark);color:#fff}
 aside .logout{margin-top:20px;width:100%}
 main{flex:1;padding:26px 28px 90px;max-width:1160px;min-width:0}
@@ -133,7 +134,9 @@ main{flex:1;padding:26px 28px 90px;max-width:1160px;min-width:0}
   .mobilebrand .brand{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;font-size:1.5rem;text-transform:uppercase;letter-spacing:.02em;padding:10px 16px 12px}
   .mobilebrand .brand span{color:var(--gold-dark)}
   .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;background:var(--nav);z-index:45;padding:4px 2px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(0,0,0,.25)}
-  .tabbar button{flex:1;min-width:0;background:transparent;border:0;color:#c9ccd1;font-size:.62rem;font-weight:600;line-height:1.15;padding:8px 1px 6px;min-height:52px;border-top:3px solid transparent}
+  .tabbar button{flex:1;min-width:0;background:transparent;border:0;color:#c9ccd1;font-size:.68rem;font-weight:600;line-height:1.15;padding:6px 1px 4px;min-height:60px;border-top:3px solid transparent}
+  .tabbar button .ticon{display:block;font-size:23px;line-height:1.15}
+  .tabbar button .tlabel{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tabbar button.active{color:var(--gold-dark);border-top-color:var(--gold-dark)}
   .authcard{margin-top:12px;padding:20px}
   .authcard>.stripe{margin:-20px -20px 16px}

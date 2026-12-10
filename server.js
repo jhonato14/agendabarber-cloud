@@ -220,10 +220,48 @@ app.post('/api/transactions', auth, transactionsApi.create);
 app.put('/api/transactions/:id', auth, transactionsApi.update);
 app.delete('/api/transactions/:id', auth, transactionsApi.remove);
 
-// Agendamentos (criação pelo painel; cliente agenda pela rota pública)
+// Agendamentos (criação pelo painel; cliente agenda pela rota pública).
+// O painel pode enviar client_id (legado) ou client_name + client_phone:
+// se o nome/telefone já for de um cliente existente, ele é reutilizado;
+// senão o cliente é criado na hora — não precisa cadastrar antes.
+// O agendamento continua vinculado a um client_id, então o JOIN de
+// /api/data não muda.
+function resolveClient(accountId, body) {
+  if (body.client_id) {
+    const c = db.prepare('SELECT id FROM clients WHERE id = ? AND account_id = ?').get(Number(body.client_id), accountId);
+    if (!c) return { error: 'Cliente inválido.' };
+    return { id: c.id };
+  }
+  const name = String(body.client_name || '').trim();
+  if (!name) return { error: 'Informe o nome do cliente.' };
+  const phoneDigits = String(body.client_phone || '').replace(/\D/g, '');
+  // Telefone é o identificador mais forte: se veio telefone de um cliente
+  // que já existe, é ele — mesmo que o nome digitado seja diferente.
+  let client = null;
+  if (phoneDigits) {
+    client = db.prepare('SELECT id FROM clients WHERE account_id = ? AND phone = ?').get(accountId, phoneDigits);
+  }
+  if (!client) {
+    client = db.prepare('SELECT id FROM clients WHERE account_id = ? AND LOWER(name) = LOWER(?)').get(accountId, name);
+  }
+  if (client) {
+    // Cliente achado pelo nome e agora veio telefone: completa o cadastro.
+    if (phoneDigits) {
+      db.prepare("UPDATE clients SET phone = ? WHERE id = ? AND (phone IS NULL OR phone = '')").run(phoneDigits, client.id);
+    }
+    return { id: client.id };
+  }
+  const info = db.prepare('INSERT INTO clients (account_id, name, phone) VALUES (?, ?, ?)')
+    .run(accountId, name, phoneDigits || null);
+  return { id: info.lastInsertRowid };
+}
+
 app.post('/api/appointments', auth, (req, res) => {
-  const { client_id, service_id, barber_id, date, time, status, notes } = req.body || {};
-  if (!client_id || !service_id || !date || !time) return res.status(400).json({ error: 'Cliente, serviço, data e hora são obrigatórios.' });
+  const { service_id, barber_id, date, time, status, notes } = req.body || {};
+  if (!service_id || !date || !time) return res.status(400).json({ error: 'Serviço, data e hora são obrigatórios.' });
+  const resolved = resolveClient(req.account.id, req.body || {});
+  if (resolved.error) return res.status(400).json({ error: resolved.error });
+  const client_id = resolved.id;
   const busy = db.prepare(
     `SELECT 1 FROM appointments WHERE account_id = ? AND date = ? AND time = ? AND barber_id IS ? AND status NOT IN ('cancelado','faltou')`
   ).get(req.account.id, date, time, barber_id || null);
@@ -232,7 +270,7 @@ app.post('/api/appointments', auth, (req, res) => {
     `INSERT INTO appointments (account_id, client_id, service_id, barber_id, date, time, status, notes)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(req.account.id, client_id, service_id, barber_id || null, date, time, status || 'agendado', notes || '');
-  res.status(201).json({ ok: true, id: info.lastInsertRowid });
+  res.status(201).json({ ok: true, id: info.lastInsertRowid, client_id });
 });
 
 app.put('/api/appointments/:id/status', auth, (req, res) => {
